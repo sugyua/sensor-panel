@@ -5,7 +5,7 @@
   "category": "program",
   "description": "Painel de CPU, GPU, memória e FPS para monitor secundário de 1280 × 400. Requer MSI Afterburner e RTSS para as leituras correspondentes.",
   "windows": {
-    "asset": "sensor-panel-0.1.0-beta-windows-x64.zip",
-    "entry": { "kind": "powershell", "path": "MinhaVersao/Painel.ps1" }
+    "asset": "sensor-panel-0.3.0-windows.zip",
+    "entry": { "kind": "powershell", "path": "Painel.ps1" }
   }
 }

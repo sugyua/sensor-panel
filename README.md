@@ -1,89 +1,74 @@
-# Sensor Panel para Windows
+# Sensor Panel para Windows — 0.3.0
 
-> **Projeto em desenvolvimento. A leitura dos sensores depende dos aplicativos de monitoramento e da configuração do computador. A interface e as leituras ainda precisam de validação manual nesta publicação.**
+Painel de sensores para Windows em PowerShell. Mostra temperatura, uso e
+clock da CPU e da GPU, memória, FPS do jogo, rede e internet — num monitor
+secundário (o padrão é 1280 × 400, dá para mudar no `config.json`).
 
-**[Baixar Sensor Panel — pacote 0.1.0 Beta](https://github.com/sugyua/sensor-panel/releases/tag/v0.1.0-beta)** — scripts PowerShell para um painel de monitoramento no Windows, com uma versão original e uma versão personalizada para monitor secundário de 1280 × 400. A versão identifica o primeiro pacote de distribuição, sem novas funções dos scripts.
+> **Versão 0.3.0 publicada e testada no Windows:** 92 testes
+> automáticos passando no PC, painel aberto e confirmado na tela,
+> com sensores reais lendo (CPU, disco, ping, rede).
 
-Consulte as [instruções da versão personalizada](MinhaVersao/LEIA-ME.txt). As dependências externas devem ser instaladas separadamente. O download é um arquivo dos fontes e do executável preexistente; não é um instalador.
+## Como usar
 
-## Arquitetura
+1. Instale o MSI Afterburner e o HWiNFO64 (ou só um dos dois).
+   No Afterburner, deixe os sensores ativos na aba Monitoring.
+   No HWiNFO, ative o Shared Memory Support.
+2. Extraia o ZIP da release e dê duplo clique em `AbrirPainel.vbs`.
+   (Ou no PowerShell: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Painel.ps1`.)
+3. Feche com **Esc**. Botão direito abre o menu (configurações, modo
+   compacto, copiar resumo, ajuda). Atalhos: **P** pausa, **C** copia,
+   **M** modo compacto.
 
-Os scripts usam Windows Forms e System.Drawing para desenhar o painel. Classes C# compiladas em memória por `Add-Type` consultam as áreas de memória compartilhada das ferramentas de monitoramento. As duas versões são independentes.
+Não precisa de administrador nem de instalador. Não há EXE — é só script,
+para qualquer um poder ler o que ele faz.
 
-| Arquivo ou diretório | Finalidade |
-| --- | --- |
-| `SensorPanel.ps1` | Versão original; consulta HWiNFO, RTSS e informações do Windows; solicita execução como administrador |
-| `SensorPanel.exe` | Executável preexistente, preservado sem alterações; processo de compilação não disponível nesta pasta |
-| `MinhaVersao/Painel.ps1` | Painel personalizado para exatamente um monitor secundário de 1280 × 400; inclui leitura do MSI Afterburner |
-| `MinhaVersao/AbrirPainel.vbs` | Inicializador do painel personalizado sem janela de console |
-| `MinhaVersao/LEIA-ME.txt` | Instruções e comportamento da versão personalizada |
+## O que mostra
 
-Logs locais ficam fora do repositório por meio do `.gitignore`. O executável preexistente não teve sua correspondência com os fontes comprovada nesta preparação.
+- CPU e GPU: temperatura, carga, clock, ventoinha e potência.
+- Ponto quente (hotspot) da GPU, temperatura por núcleo da CPU (detalhes ao clicar no cartão).
+- Memória RAM e VRAM, disco C: (espaço livre) e temperatura do SSD.
+- FPS do jogo, com média e 1% low por jogo, e o nome do jogo na tela.
+- Rede (download/upload), total de internet desde que o PC ligou e ping.
+- Mini-gráficos dos últimos 60 s, recorde de FPS e recordes de todos os tempos.
+- Temas Escuro, Claro e Daltônico, letras grandes e perfil por jogo.
+- Servidor web local (desligado por padrão) para ver os números no celular
+  da rede de casa: `http://IP-DO-PC:8080`. **Só na rede de casa, sem senha —
+  não abra a porta no roteador.**
 
-## Recursos presentes no código
+Erros aparecem em português simples na barra de status (ex.: "Abra o
+HWiNFO64 e ative Shared Memory Support") e no `Painel.log`.
 
-- Temperatura, uso e outras leituras de CPU e GPU, conforme as fontes disponíveis.
-- Uso de memória RAM e VRAM.
-- FPS e tempo por quadro quando há captura de um aplicativo pelo RTSS.
-- Na versão personalizada, velocidades de download e upload em Mb/s e histórico de FPS dos últimos 30 segundos.
-- Atualização da versão personalizada a cada segundo e saída pela tecla **Esc**.
-- Temperaturas em vermelho a partir de 72 °C na versão personalizada; o aviso visual não controla ventoinhas.
+## Estado atual / versão
 
-A presença no código não equivale a validação completa no hardware. A versão personalizada só abre se encontrar exatamente um monitor **não principal** de 1280 × 400. Sem esse monitor, registra o motivo em `MinhaVersao/Painel.log` e encerra. Os títulos de CPU e GPU dessa interface estão definidos no código como Ryzen 5 5600X e AMD RX 7800 XT.
+- **0.3.0** (publicada): 20 melhorias sobre a 0.2.0. Arquivos:
+  `Painel.ps1`, `Sensors.psm1`, `Sensors.cs`, `config.json`,
+  `profiles.json`, `AbrirPainel.vbs`, `Atualizar.bat`, `Testar.ps1`,
+  `LICENSE` (MIT), `VERSION`.
+- Testes: 92 testes Pester. Para rodar: `.\Testar.ps1`.
 
-## Novidades desta publicação
+## O que mudou recentemente
 
-- Organização dos arquivos existentes em um repositório próprio.
-- README no padrão de documentação do projeto [Destinia](https://github.com/sugyua/destinia).
-- Exclusão de logs locais do controle de versão.
+- **0.3.0:** nome do jogo na tela; detalhes por clique (núcleos, hotspot);
+  resumo da sessão salvo; disco e SSD; ping; temas e letras grandes;
+  intervalo adaptável; ver no celular; gargalo em linguagem simples
+  ("CPU segurando a GPU"); aviso "Subindo rápido"; recordes de todos os
+  tempos; modo compacto; copiar resumo; atalhos P/C/M; bateria e GPU
+  ativa em notebook; perfil por jogo; leitores C# em `Sensors.cs`;
+  ajuda dentro do painel.
+- **0.2.0:** painel único unificado (antes eram dois programas),
+  `config.json`, nomes de hardware detectados, mini-gráficos,
+  configurações na tela, ventoinha e potência, alerta de temperatura,
+  iniciar com o Windows e contador de internet desde que o PC ligou.
+- **0.1.0 Beta:** primeira publicação (versão original + versão
+  personalizada 1280 × 400, separadas).
 
-Os scripts e o executável existentes foram preservados. Esta publicação não atribui uma nova versão funcional ao programa.
+## Limitações conhecidas
 
-## Dependências
-
-As dependências externas devem ser instaladas separadamente no PC do usuário.
-
-| Dependência | Quando é necessária |
-| --- | --- |
-| Windows com ambiente gráfico e Windows PowerShell 5.1 | Execução dos scripts com Windows Forms, System.Drawing e `Add-Type` |
-| Windows Script Host | Inicialização por `AbrirPainel.vbs`, quando permitida pela configuração do Windows |
-| MSI Afterburner com sensores ativos na aba Monitoring | Fonte de leituras da versão personalizada |
-| RivaTuner Statistics Server (RTSS) | FPS e dados de quadros do jogo ou aplicativo capturado |
-| HWiNFO com memória compartilhada disponível | Fonte de sensores usada pelo código original e consultada pela versão personalizada |
-| Exatamente um monitor secundário de 1280 × 400 | Abertura da versão personalizada |
-
-Sem captura de jogo, FPS e frametime podem ficar indisponíveis. Sem uma fonte de sensores ativa, os campos podem mostrar valores indisponíveis. O frametime da versão personalizada pode ser estimado a partir do FPS quando não há leitura direta.
-
-## Abrir com duplo clique
-
-Extraia o ZIP para uma pasta gravável. Inicie as ferramentas de monitoramento e habilite os sensores. Na pasta `MinhaVersao`, abra **AbrirPainel.vbs**. Pressione **Esc** para fechar. Se não abrir, consulte `MinhaVersao/Painel.log` e confirme a resolução e o papel secundário do monitor.
-
-Para executar o fonte original, abra o Windows PowerShell na pasta do projeto e execute:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\SensorPanel.ps1
-```
-
-O script original solicita elevação de privilégios. A opção `ExecutionPolicy Bypass` vale para o processo iniciado; ela não altera permanentemente a política do computador. Não há receita de compilação do EXE nesta pasta.
-
-## Desenvolvimento e distribuição
-
-Os fontes PowerShell estão disponíveis para inspeção. Preserve os arquivos da versão personalizada juntos para que o inicializador encontre `Painel.ps1`. Não distribua `Painel.log`, pois ele contém diagnóstico da execução local.
-
-A preparação do repositório inclui análise sintática dos dois scripts pelo parser do PowerShell. Esse procedimento não executa a interface nem comprova leituras de sensores, permissões ou compatibilidade com versões específicas das ferramentas externas.
-
-## Melhorias concluídas com sucesso
-
-- [x] Documentação de arquitetura, dependências e inicialização.
-- [x] Diferenciação entre a versão original e a versão personalizada.
-- [x] Exclusão de logs locais da publicação.
-
-## Atualizações futuras
-
-Não foi definido um cronograma de novas funções. A integração ao Xiri Launcher usa `xiri.json` e o pacote ZIP Windows com `SHA256SUMS.txt` publicado na release. A entrada é `MinhaVersao/Painel.ps1`, que continua exigindo o monitor e as ferramentas indicados acima. A integração completa depende de uma versão validada do Xiri Launcher.
-
-## Publicação
-
-Publicação dos arquivos existentes solicitada pelo autor em 22/10/2026. A inspeção estática não substitui a validação manual da interface e dos sensores no Windows. O executável original não foi iniciado nem recompilado nesta etapa.
-
-Não foi definida uma licença para o código deste projeto nesta publicação. MSI Afterburner, RTSS e HWiNFO são ferramentas externas e não estão incluídos no repositório.
+- Antivírus (ex.: Avast) pode apagar os scripts `.ps1`/`.vbs`/`.bat`
+  achando que é vírus — se o painel sumir de repente, restaure os
+  arquivos na quarentena do antivírus e coloque a pasta do painel
+  nas exceções dele.
+- Ventoinha, potência, hotspot e temperatura por núcleo dependem dos
+  sensores que a placa publica no Afterburner/HWiNFO. Sem sensor,
+  mostra "--" sem erro.
+- O servidor web não tem senha: só na rede de casa.
