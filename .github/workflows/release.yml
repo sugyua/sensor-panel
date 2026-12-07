@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rodar testes
+        shell: pwsh
+        run: .\Testar.ps1
+
+      - name: Gerar ZIP e SHA256
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $zip = "sensor-panel-$version-windows.zip"
+          $files = @(
+            'Painel.ps1', 'Sensors.psm1', 'Sensors.cs', 'config.json',
+            'profiles.json', 'AbrirPainel.vbs', 'Atualizar.bat', 'Testar.ps1',
+            'README-NOVA-VERSAO.md', 'LICENSE', 'VERSION', 'PUBLICAR.md'
+          )
+          Compress-Archive -Path $files -DestinationPath $zip
+          (Get-FileHash $zip -Algorithm SHA256).Hash + "  $zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Publicar release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+          generate_release_notes: true
