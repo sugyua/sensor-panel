@@ -80,8 +80,11 @@
   }
   .bar.crit > i { background: #ef4444; }
   .rows { display: flex; flex-direction: column; gap: .5rem; margin-top: auto; }
-  .spark-wrap { flex: none; height: 2.6rem; margin: .5rem 0 .6rem; display: flex; flex-direction: column; }
-  .spark-wrap canvas { flex: 1; width: 100%; min-height: 0; }
+  /* Grafico pequeno, mas com altura propria do canvas: antes a
+     altura da faixa incluia o rotulo e sobravam ~9px para a curva,
+     que virava uma linha reta (bug corrigido na 1.1.1). */
+  .spark-wrap { flex: none; margin: .5rem 0 .6rem; display: flex; flex-direction: column; }
+  .spark-wrap canvas { flex: none; width: 100%; height: 1.25rem; margin-top: .15rem; }
   .row { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; }
   .row .k { font-size: .68rem; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .row .v { font-size: .98rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -125,7 +128,8 @@
     .date { font-size: .8rem; margin-top: .1rem; }
     .labels { margin-top: .2rem; }
     .bar { height: .68rem; margin: .3rem 0 .5rem; }
-    .spark-wrap { height: 1.55rem; margin: .35rem 0 .5rem; }
+    .spark-wrap { margin: .35rem 0 .5rem; }
+    .spark-wrap canvas { height: 1.15rem; }
     .rows { gap: .32rem; }
     .row .v { font-size: .94rem; }
     .note { font-size: .72rem; margin-top: .45rem; }
@@ -241,7 +245,8 @@
     .bar { height: .55rem; margin: .28rem 0 .45rem; }
     .clock { font-size: 1.6rem; }
     .date { font-size: .78rem; margin-top: .08rem; }
-    .spark-wrap { height: 1.05rem; margin: .28rem 0 .4rem; }
+    .spark-wrap { margin: .28rem 0 .4rem; }
+    .spark-wrap canvas { height: .95rem; }
     .rows { gap: .22rem; }
     .row .v { font-size: .9rem; }
     .note { display: none; }
@@ -378,7 +383,7 @@
   </section>
 </div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.1.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.1.1 · Rust</span>
   <span id="update-aviso"></span>
   <span class="warn" id="foot-note"></span>
   <span id="foot-right">atualiza a cada 1s</span>
@@ -416,7 +421,7 @@
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.1.0.</span>
+      <span id="update-status">Versão atual 1.1.1.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -481,6 +486,14 @@ function pushHist(key, v) {
   if (hist[key].length > HIST_MAX) hist[key].shift();
   drawSpark(key + "-spark", hist[key]);
 }
+// Escala do mini-grafico: 0% embaixo, 100% em cima, usando quase
+// toda a altura do canvas (margem proporcional, nao fixa: com a
+// margem fixa antiga de 8px num canvas de ~9px a curva sumia).
+function sparkY(v, hgt) {
+  const pad = Math.min(2, hgt * 0.12);
+  const pct = Math.min(100, Math.max(0, v)) / 100;
+  return hgt - pad - pct * Math.max(1, hgt - 2 * pad);
+}
 function drawSpark(id, data) {
   const c = $(id); if (!c) return;
   const r = c.getBoundingClientRect();
@@ -495,7 +508,7 @@ function drawSpark(id, data) {
   const color = getComputedStyle(c.closest("section")).getPropertyValue("--accent").trim();
   ctx.beginPath();
   data.forEach((v, i) => {
-    const x = i / Math.max(1, data.length - 1) * w, y = hgt - 3 - (Math.min(100, v) / 100) * (hgt - 8);
+    const x = i / Math.max(1, data.length - 1) * w, y = sparkY(v, hgt);
     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
   });
   ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
@@ -535,7 +548,7 @@ function clockTick() {
 setInterval(clockTick, 250); clockTick();
 
 // ---- Configuracao (config.json ao lado do exe, via comandos Rust) ----
-let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 0.90,
+let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            avisos: true, som_aviso: true, celular_ligado: false,
            celular_porta: 8080, celular_senha: "", ping_host: "8.8.8.8",
            iniciar_com_windows: false, atalho_oficial: false,
@@ -860,7 +873,7 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.1.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.1.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
 }
 

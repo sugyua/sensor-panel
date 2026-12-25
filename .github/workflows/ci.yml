@@ -17,3 +17,6 @@ jobs:
 
       - name: Testes da interface
         run: cargo test --features ui --bin sensor-panel-ui
+
+      - name: Testes dos graficos
+        run: node tests/graficos.test.js

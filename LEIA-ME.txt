@@ -1,4 +1,4 @@
-Sensor Panel 1.1.0 — Rust
+Sensor Panel 1.1.1 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -25,6 +25,12 @@ O QUE MOSTRA
   FPS com média e 1% low via RTSS, consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+CORREÇÃO DA 1.1.1
+  - Mini-gráficos de 5 minutos corrigidos: a curva tinha virado uma
+    linha reta (o desenho tinha só ~9px de altura e a escala comia
+    quase tudo). Agora o gráfico tem altura própria e a curva mostra
+    a variação de verdade, continuando pequeno.
 
 NOVIDADES DA 1.1.0
   - Atualização automática: checa a release nova no GitHub ao abrir e
@@ -69,4 +75,5 @@ NÚCLEO (terminal)
 CÓDIGO E TESTES
   https://github.com/sugyua/sensor-panel (MIT)
   Compilar: cargo build --release --features ui --bin sensor-panel-ui
-  Testes: cargo test e cargo test --features ui --bin sensor-panel-ui
+  Testes: cargo test, cargo test --features ui --bin sensor-panel-ui
+  e node tests/graficos.test.js (regressão dos mini-gráficos)

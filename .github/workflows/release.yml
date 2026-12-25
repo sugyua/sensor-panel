@@ -18,6 +18,7 @@ jobs:
         run: |
           cargo test
           cargo test --features ui --bin sensor-panel-ui
+          node tests/graficos.test.js
 
       - name: Compilar
         run: |
