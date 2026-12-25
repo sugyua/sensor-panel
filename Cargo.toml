@@ -1,6 +1,6 @@
 [package]
 name = "sensor-core"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Sensor Panel em Rust: nucleo de sensores (CLI JSON) + interface Tauri"
 license = "MIT"
@@ -20,7 +20,7 @@ panic = "abort"
 # Fase 2: interface Tauri (feature opcional para o CLI/testes do nucleo
 # nao precisarem compilar a UI). Frontend estatico embutido, sem bundler.
 [features]
-ui = ["dep:tauri", "dep:tauri-build", "dep:qrcode"]
+ui = ["dep:tauri", "dep:tauri-build", "dep:qrcode", "dep:tauri-plugin-single-instance"]
 
 # Fase 3: QR code do celular (crate pura, gera SVG; so na interface).
 [dependencies.qrcode]
@@ -30,7 +30,15 @@ optional = true
 [dependencies.tauri]
 version = "2"
 optional = true
-features = []
+# tray-icon: icone na bandeja do sistema (1.0.1, painel fora da
+# barra de tarefas, como programa de fundo).
+features = ["tray-icon"]
+
+# 1.0.1: instancia unica — abrir pelo atalho com o painel oculto na
+# bandeja traz a janela de volta, sem abrir uma segunda copia.
+[dependencies.tauri-plugin-single-instance]
+version = "2"
+optional = true
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }

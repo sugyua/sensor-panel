@@ -7,8 +7,10 @@
 //!   recordes-rust.json maximos persistentes (proprio, nao mexe nos
 //!                      recordes do painel atual)
 //! Servidor do celular: desligado por padrao, so rede local, com
-//! senha; o QR leva so a URL. Inicializacao automatica/atalho oficial
-//! sao apenas opcoes preparadas e desligadas (troca = fase 4).
+//! senha; o QR leva so a URL.
+//! 1.0.1: fora da barra de tarefas, com icone na bandeja do sistema
+//! (clique mostra/oculta; menu com Configuracoes e Sair). Fechar a
+//! janela oculta para a bandeja; sair de verdade e pelo menu.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -17,7 +19,9 @@ use sensor_core::phone::{lan_ip, PhoneServer, SnapshotProvider};
 use sensor_core::{format_config, json_escape, parse_config, snapshot_to_json, Config, Records};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{Manager, WindowEvent};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 enum Pedido {
     Snapshot(std::sync::mpsc::Sender<String>),
@@ -210,9 +214,35 @@ fn toggle_fullscreen(window: tauri::WebviewWindow) -> bool {
     fs
 }
 
+/// Botao X da tela: oculta para a bandeja (nao encerra). O painel
+/// volta pelo clique no icone da bandeja; sair e pelo menu dela.
 #[tauri::command]
 fn close_app(window: tauri::WebviewWindow) {
-    let _ = window.close();
+    let _ = window.hide();
+}
+
+/// Mostra o painel na telinha (traz de volta da bandeja).
+fn mostrar_painel(window: &tauri::WebviewWindow) {
+    let _ = window.show();
+    let _ = window.set_focus();
+    // Na telinha continua por cima, igual ao comportamento de abertura.
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let s = monitor.size();
+        if (1100..=1400).contains(&s.width) && (320..=520).contains(&s.height) {
+            let _ = window.set_always_on_top(true);
+        }
+    }
+}
+
+/// Clique no icone da bandeja: alterna mostrar/ocultar.
+fn alternar_painel(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            mostrar_painel(&window);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -314,6 +344,57 @@ fn telinha(window: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
         })
 }
 
+/// Icone na bandeja do sistema com menu em portugues. O Windows
+/// decide se ele nasce visivel ou na area de icones ocultos.
+fn montar_bandeja(app: &tauri::App) -> tauri::Result<()> {
+    let mostrar_ocultar =
+        MenuItem::with_id(app, "mostrar-ocultar", "Mostrar/Ocultar painel", true, None::<&str>)?;
+    let configuracoes =
+        MenuItem::with_id(app, "configuracoes", "Configurações", true, None::<&str>)?;
+    let sair = MenuItem::with_id(app, "sair", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &mostrar_ocultar,
+            &configuracoes,
+            &PredefinedMenuItem::separator(app)?,
+            &sair,
+        ],
+    )?;
+    let mut builder = TrayIconBuilder::with_id("sensor-panel")
+        .tooltip("Sensor Panel")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "mostrar-ocultar" => alternar_painel(app),
+            "configuracoes" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    mostrar_painel(&window);
+                    let _ = window.emit("abrir-config", ());
+                }
+            }
+            "sair" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                alternar_painel(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    let tray = builder.build(app)?;
+    // Mantem o icone vivo pela vida do app.
+    app.manage(tray);
+    Ok(())
+}
+
 fn main() {
     let config = load_config();
     // Garante o config.json legivel na pasta desde a primeira abertura.
@@ -366,6 +447,11 @@ fn main() {
     sync_phone(&state);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                mostrar_painel(&window);
+            }
+        }))
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
@@ -406,6 +492,10 @@ fn main() {
                     let _ = window.set_always_on_top(true);
                 }
             }
+            // Fora da barra de tarefas: programa de fundo, icone na
+            // bandeja do sistema (perto do relogio).
+            let _ = window.set_skip_taskbar(true);
+            montar_bandeja(app)?;
             let _ = window.show();
             save_state(
                 window.is_maximized().unwrap_or(false),
@@ -416,13 +506,25 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::CloseRequested { .. } => {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 save_state(
                     window.is_maximized().unwrap_or(false),
                     window.is_fullscreen().unwrap_or(false),
                     window.inner_size().unwrap_or_default(),
                     window.outer_position().unwrap_or_default(),
                 );
+            }
+            // Fechar a janela oculta para a bandeja; encerrar de
+            // verdade e o "Sair" do menu da bandeja.
+            WindowEvent::CloseRequested { api, .. } => {
+                save_state(
+                    window.is_maximized().unwrap_or(false),
+                    window.is_fullscreen().unwrap_or(false),
+                    window.inner_size().unwrap_or_default(),
+                    window.outer_position().unwrap_or_default(),
+                );
+                api.prevent_close();
+                let _ = window.hide();
             }
             _ => {}
         })

@@ -189,7 +189,7 @@
 <div id="winbtns">
   <button id="btn-config" title="Configurações (tecla C)">⚙</button>
   <button id="btn-fs" title="Alternar tela cheia (Esc ou F11)">⛶</button>
-  <button id="btn-close" title="Fechar">✕</button>
+  <button id="btn-close" title="Ocultar (fica na bandeja do sistema)">✕</button>
 </div>
 <main>
   <section class="card gpu" id="card-gpu">
@@ -264,7 +264,7 @@
   </section>
 </main>
 <footer>
-  <span id="foot-left">Sensor Panel · Rust</span>
+  <span id="foot-left">Sensor Panel 1.0.1 · Rust</span>
   <span class="warn" id="foot-note"></span>
   <span id="foot-right">atualiza a cada 1s</span>
 </footer>
@@ -577,7 +577,7 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.0.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
 }
 
 document.addEventListener("keydown", e => {
@@ -593,6 +593,9 @@ document.addEventListener("keydown", e => {
 });
 $("btn-fs").addEventListener("click", () => invoke("toggle_fullscreen"));
 $("btn-close").addEventListener("click", () => invoke("close_app"));
+if (window.__TAURI__ && window.__TAURI__.event) {
+  window.__TAURI__.event.listen("abrir-config", () => abrirCfg());
+}
 
 let busy = false;
 async function tick() {

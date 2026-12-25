@@ -1,4 +1,4 @@
-Sensor Panel 1.0.0 — Rust
+Sensor Panel 1.0.1 — Rust
 =========================
 
 Painel de sensores para Windows, feito para telinha secundária de
@@ -9,6 +9,10 @@ COMO ABRIR
   Ele procura um monitor 1280x400 e abre em TELA CHEIA sem moldura
   nele; sem essa telinha, abre em janela comum.
   Esc ou F11: alterna tela cheia/janela.
+  Ele NÃO aparece na barra de tarefas: fica com ícone na bandeja
+  do sistema (perto do relógio, talvez nos ícones ocultos). Clique
+  no ícone mostra/oculta o painel; o menu do ícone tem
+  Configurações e Sair. O X da janela só oculta para a bandeja.
   Tecla C ou engrenagem no canto superior direito (passando o
   mouse): configurações.
   Exe novo sem assinatura pode gerar um aviso do antivírus na

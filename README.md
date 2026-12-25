@@ -23,6 +23,11 @@ numa pasta qualquer e abra `sensor-panel-ui.exe`.
 - Ele procura um monitor 1280×400 e abre em tela cheia nele; sem essa
   telinha, abre em janela comum.
 - **Esc** ou **F11** alterna tela cheia/janela.
+- Ele **não aparece na barra de tarefas**: fica com ícone na bandeja
+  do sistema (perto do relógio, possivelmente nos ícones ocultos).
+  Clique no ícone mostra/oculta o painel; o menu do ícone tem
+  **Configurações** e **Sair**. Fechar a janela (✕) só oculta para
+  a bandeja.
 - **Tecla C** (ou a engrenagem no canto, ao passar o mouse) abre as
   configurações: tamanho das letras (90–150%), tema
   escuro/claro/daltônico, tarifa de energia, avisos de temperatura
