@@ -1,74 +1,95 @@
-# Sensor Panel para Windows — 0.3.0
+# Sensor Panel
 
-Painel de sensores para Windows em PowerShell. Mostra temperatura, uso e
-clock da CPU e da GPU, memória, FPS do jogo, rede e internet — num monitor
-secundário (o padrão é 1280 × 400, dá para mudar no `config.json`).
+Painel de sensores para Windows feito para uma telinha secundária de
+**1280×400** (aqueles monitores ultrawide pequenos de mesa). Abre em
+**tela cheia sem moldura** nesse monitor, atualiza a cada 1 segundo e
+mostra, em quatro colunas:
 
-> **Versão 0.3.0 publicada e testada no Windows:** 92 testes
-> automáticos passando no PC, painel aberto e confirmado na tela,
-> com sensores reais lendo (CPU, disco, ping, rede).
+- **GPU** — temperatura, carga, VRAM, hotspot, ventoinha, potência e clocks
+- **CPU** — temperatura, carga, potência e núcleos
+- **Memória** — uso, consumo somado CPU+GPU em W e custo estimado em R$/h
+- **Desempenho** — relógio, FPS (média e 1% low), rede, ping, discos e recordes
+
+![Sensor Panel em tela cheia na telinha 1280×400](docs/sensor-panel.png)
+
+Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
+único, sem PowerShell e sem instalador.
 
 ## Como usar
 
-1. Instale o MSI Afterburner e o HWiNFO64 (ou só um dos dois).
-   No Afterburner, deixe os sensores ativos na aba Monitoring.
-   No HWiNFO, ative o Shared Memory Support.
-2. Extraia o ZIP da release e dê duplo clique em `AbrirPainel.vbs`.
-   (Ou no PowerShell: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Painel.ps1`.)
-3. Feche com **Esc**. Botão direito abre o menu (configurações, modo
-   compacto, copiar resumo, ajuda). Atalhos: **P** pausa, **C** copia,
-   **M** modo compacto.
+Baixe o zip da [release mais recente](../../releases/latest), extraia
+numa pasta qualquer e abra `sensor-panel-ui.exe`.
 
-Não precisa de administrador nem de instalador. Não há EXE — é só script,
-para qualquer um poder ler o que ele faz.
+- Ele procura um monitor 1280×400 e abre em tela cheia nele; sem essa
+  telinha, abre em janela comum.
+- **Esc** ou **F11** alterna tela cheia/janela.
+- **Tecla C** (ou a engrenagem no canto, ao passar o mouse) abre as
+  configurações: tamanho das letras (90–150%), tema
+  escuro/claro/daltônico, tarifa de energia, avisos de temperatura
+  crítica, ping e a visualização pelo celular.
+- **Celular:** nas configurações dá para ligar um servidor só da rede
+  de casa, com senha, e abrir pelo QR code da tela (o QR leva só o
+  endereço, nunca a senha). Desligado por padrão; na primeira vez o
+  Firewall do Windows pede permissão — permita só em redes privadas e
+  não abra a porta no roteador.
+- Configurações e recordes ficam em arquivos JSON ao lado do exe
+  (`config.json`, `recordes-rust.json`, `window-state.json`).
 
-## O que mostra
+## Requisitos e fontes dos sensores
 
-- CPU e GPU: temperatura, carga, clock, ventoinha e potência.
-- Ponto quente (hotspot) da GPU, temperatura por núcleo da CPU (detalhes ao clicar no cartão).
-- Memória RAM e VRAM, disco C: (espaço livre) e temperatura do SSD.
-- FPS do jogo, com média e 1% low por jogo, e o nome do jogo na tela.
-- Rede (download/upload), total de internet desde que o PC ligou e ping.
-- Mini-gráficos dos últimos 60 s, recorde de FPS e recordes de todos os tempos.
-- Temas Escuro, Claro e Daltônico, letras grandes e perfil por jogo.
-- Servidor web local (desligado por padrão) para ver os números no celular
-  da rede de casa: `http://IP-DO-PC:8080`. **Só na rede de casa, sem senha —
-  não abra a porta no roteador.**
+- Windows 10/11 com WebView2 (já vem no Windows 11).
+- **GPU AMD:** temperatura, hotspot, ventoinha, potência e clocks são
+  lidos direto do driver (ADL), sem programa extra.
+- **Temperatura/potência da CPU:** vêm do MSI Afterburner ou do
+  HWiNFO, quando abertos. Sem eles, aparece `--` (nunca número
+  inventado).
+- **FPS:** vem do RTSS (acompanha o MSI Afterburner), com o jogo aberto.
+- **Discos:** temperatura via IOCTL sem pedir administrador; alguns
+  SSDs SATA recusam a leitura sem admin e mostram `--`.
 
-Erros aparecem em português simples na barra de status (ex.: "Abra o
-HWiNFO64 e ative Shared Memory Support") e no `Painel.log`.
+### Por que a carga da GPU mostra dois números?
 
-## Estado atual / versão
+O painel mostra a carga pelo driver AMD (ADL) e pelo MSI Afterburner
+lado a lado, rotulados. Eles medem de formas diferentes (janelas e
+definições distintas), então os percentuais divergem mesmo com
+temperatura, potência e ventoinha batendo exatamente. Em vez de
+esconder a divergência, a tela explica.
 
-- **0.3.0** (publicada): 20 melhorias sobre a 0.2.0. Arquivos:
-  `Painel.ps1`, `Sensors.psm1`, `Sensors.cs`, `config.json`,
-  `profiles.json`, `AbrirPainel.vbs`, `Atualizar.bat`, `Testar.ps1`,
-  `LICENSE` (MIT), `VERSION`.
-- Testes: 92 testes Pester. Para rodar: `.\Testar.ps1`.
+## Compilar
 
-## O que mudou recentemente
+Precisa do Rust (stable) no Windows:
 
-- **0.3.0:** nome do jogo na tela; detalhes por clique (núcleos, hotspot);
-  resumo da sessão salvo; disco e SSD; ping; temas e letras grandes;
-  intervalo adaptável; ver no celular; gargalo em linguagem simples
-  ("CPU segurando a GPU"); aviso "Subindo rápido"; recordes de todos os
-  tempos; modo compacto; copiar resumo; atalhos P/C/M; bateria e GPU
-  ativa em notebook; perfil por jogo; leitores C# em `Sensors.cs`;
-  ajuda dentro do painel.
-- **0.2.0:** painel único unificado (antes eram dois programas),
-  `config.json`, nomes de hardware detectados, mini-gráficos,
-  configurações na tela, ventoinha e potência, alerta de temperatura,
-  iniciar com o Windows e contador de internet desde que o PC ligou.
-- **0.1.0 Beta:** primeira publicação (versão original + versão
-  personalizada 1280 × 400, separadas).
+```powershell
+# interface (o painel)
+cargo build --release --features ui --bin sensor-panel-ui
 
-## Limitações conhecidas
+# só o núcleo de sensores (CLI JSON)
+cargo build --release
 
-- Antivírus (ex.: Avast) pode apagar os scripts `.ps1`/`.vbs`/`.bat`
-  achando que é vírus — se o painel sumir de repente, restaure os
-  arquivos na quarentena do antivírus e coloque a pasta do painel
-  nas exceções dele.
-- Ventoinha, potência, hotspot e temperatura por núcleo dependem dos
-  sensores que a placa publica no Afterburner/HWiNFO. Sem sensor,
-  mostra "--" sem erro.
-- O servidor web não tem senha: só na rede de casa.
+# testes
+cargo test
+cargo test --features ui --bin sensor-panel-ui
+```
+
+O núcleo também roda sozinho no terminal:
+`sensor-core.exe --once` imprime uma leitura em JSON e sai;
+`--watch` imprime uma por segundo.
+
+## Estrutura
+
+- `src/` — núcleo de sensores, interface e servidor do celular
+- `ui-dist/index.html` — a tela (HTML/CSS/JS estático, sem bundler)
+- `legacy/` — a versão anterior em PowerShell (0.5.0), preservada
+
+## História
+
+Este painel nasceu em PowerShell/WPF e foi migrado para Rust em
+dezembro de 2026, em fases: núcleo de sensores, interface, extras
+(FPS, custo em R$/h, QR/celular, configurações) e troca definitiva.
+Motivos: exe único sem scripts (antivírus implicava com os `.ps1`),
+GPU lida direto do driver e FPS que a versão antiga não enxergava
+mais. A versão PowerShell continua em `legacy/` e nas releases antigas.
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).

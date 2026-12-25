@@ -1,0 +1,977 @@
+//! Logica pura do sensor-core (fase 1: nucleo completo, sem UI).
+//! Calculos, parsers e formatacao JSON separados da leitura do sistema
+//! (src/win.rs) para poder testar sem hardware.
+//!
+//! Regra: sem fonte de sensor = null no JSON + nota explicando, nunca
+//! numero inventado.
+
+pub mod collector;
+pub mod phone;
+pub mod win;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskInfo {
+    pub mount: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub temperature_c: Option<f64>,
+    pub physical_disk: Option<u32>,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GpuInfo {
+    pub name: String,
+    pub usage_percent: Option<f64>,
+    /// Uso da GPU segundo o MSI Afterburner, quando aberto. Diverge do
+    /// ADL (definicoes/janelas diferentes); a UI mostra os dois rotulados.
+    pub usage_percent_afterburner: Option<f64>,
+    pub vram_used_bytes: Option<u64>,
+    pub vram_total_bytes: Option<u64>,
+    pub temperature_c: Option<f64>,
+    pub hotspot_c: Option<f64>,
+    pub memory_temperature_c: Option<f64>,
+    pub fan_rpm: Option<f64>,
+    pub fan_percent: Option<f64>,
+    pub power_w: Option<f64>,
+    pub gfx_clock_mhz: Option<f64>,
+    pub memory_clock_mhz: Option<f64>,
+    /// Fonte dos valores, ex.: "adl-pmlog", "adl-pmlog+pdh".
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkInfo {
+    pub interface: String,
+    pub down_bytes_per_sec: f64,
+    pub up_bytes_per_sec: f64,
+}
+
+/// FPS do jogo capturado pelo RTSS (fase 3). Sem jogo capturado,
+/// fps/game_name = None e a tela mostra "--" honesto.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FpsInfo {
+    pub fps: Option<f64>,
+    /// Media das amostras de 1s da sessao do jogo atual.
+    pub average: Option<f64>,
+    /// 1% low das amostras da sessao (mesma conta do painel atual).
+    pub one_percent_low: Option<f64>,
+    pub game_name: Option<String>,
+    /// RTSS aberto (memoria compartilhada presente), mesmo sem jogo.
+    pub rtss_running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub cpu_name: String,
+    pub cpu_percent: f32,
+    pub cpu_cores: usize,
+    pub cpu_temperature_c: Option<f64>,
+    pub cpu_power_w: Option<f64>,
+    pub cpu_sensor_source: Option<String>,
+    pub ram_total_bytes: u64,
+    pub ram_used_bytes: u64,
+    pub uptime_seconds: u64,
+    pub gpu: Option<GpuInfo>,
+    pub network: Option<NetworkInfo>,
+    /// Consumo somado CPU+GPU (W). Soma parcial, nao e a tomada.
+    /// None quando nenhuma das duas potencias tem fonte.
+    pub power_total_w: Option<f64>,
+    /// Ping de internet (ms), cache de 5s. None sem internet.
+    pub ping_ms: Option<u32>,
+    pub fps: FpsInfo,
+    pub disks: Vec<DiskInfo>,
+    /// Motivos de campos null (fonte fechada, sem permissao etc.).
+    pub notes: Vec<String>,
+}
+
+/// Percentual usado (0..=100). Total zero => 0, sem divisao por zero.
+pub fn percent_used(used: u64, total: u64) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    ((used as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+}
+
+/// Bytes -> GiB (para leitura humana; o JSON leva bytes exatos).
+pub fn gib(bytes: u64) -> f64 {
+    bytes as f64 / 1_073_741_824.0
+}
+
+/// Taxa bytes/s a partir de contadores acumulados. Contador que andou
+/// para tras (interface reiniciou) => 0, nao numero negativo absurdo.
+pub fn rate_per_sec(before: u64, after: u64, elapsed_secs: f64) -> f64 {
+    if elapsed_secs <= 0.0 || after < before {
+        return 0.0;
+    }
+    (after - before) as f64 / elapsed_secs
+}
+
+/// Escapa uma string para JSON (aspas, barra invertida e controles).
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn opt_f64(v: Option<f64>, decimals: usize) -> String {
+    match v {
+        Some(x) if x.is_finite() => format!("{x:.decimals$}"),
+        _ => "null".to_string(),
+    }
+}
+
+fn opt_u64(v: Option<u64>) -> String {
+    match v {
+        Some(x) => x.to_string(),
+        None => "null".to_string(),
+    }
+}
+
+fn opt_str(v: &Option<String>) -> String {
+    match v {
+        Some(s) => format!("\"{}\"", json_escape(s)),
+        None => "null".to_string(),
+    }
+}
+
+/// Serializa o snapshot em JSON de uma linha (schema 3, sem serde).
+/// Campos dos schemas 1 e 2 mantidos com os mesmos nomes; a fase 3
+/// acrescenta power_total_w, ping_ms e fps{...}.
+pub fn snapshot_to_json(s: &Snapshot) -> String {
+    let disks: Vec<String> = s
+        .disks
+        .iter()
+        .map(|d| {
+            format!(
+                "{{\"mount\":\"{}\",\"total_bytes\":{},\"free_bytes\":{},\"total_gib\":{:.2},\"free_gib\":{:.2},\"used_percent\":{:.1},\"temperature_c\":{},\"physical_disk\":{},\"model\":{}}}",
+                json_escape(&d.mount),
+                d.total_bytes,
+                d.free_bytes,
+                gib(d.total_bytes),
+                gib(d.free_bytes),
+                percent_used(d.total_bytes.saturating_sub(d.free_bytes), d.total_bytes),
+                opt_f64(d.temperature_c, 1),
+                d.physical_disk.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+                opt_str(&d.model),
+            )
+        })
+        .collect();
+    let gpu = match &s.gpu {
+        Some(g) => format!(
+            "{{\"name\":\"{}\",\"usage_percent\":{},\"usage_percent_afterburner\":{},\"vram_used_bytes\":{},\"vram_total_bytes\":{},\"vram_used_gib\":{},\"vram_total_gib\":{},\"temperature_c\":{},\"hotspot_c\":{},\"memory_temperature_c\":{},\"fan_rpm\":{},\"fan_percent\":{},\"power_w\":{},\"gfx_clock_mhz\":{},\"memory_clock_mhz\":{},\"source\":\"{}\"}}",
+            json_escape(&g.name),
+            opt_f64(g.usage_percent, 1),
+            opt_f64(g.usage_percent_afterburner, 1),
+            opt_u64(g.vram_used_bytes),
+            opt_u64(g.vram_total_bytes),
+            opt_f64(g.vram_used_bytes.map(gib), 2),
+            opt_f64(g.vram_total_bytes.map(gib), 2),
+            opt_f64(g.temperature_c, 1),
+            opt_f64(g.hotspot_c, 1),
+            opt_f64(g.memory_temperature_c, 1),
+            opt_f64(g.fan_rpm, 0),
+            opt_f64(g.fan_percent, 1),
+            opt_f64(g.power_w, 1),
+            opt_f64(g.gfx_clock_mhz, 0),
+            opt_f64(g.memory_clock_mhz, 0),
+            json_escape(&g.source),
+        ),
+        None => "null".to_string(),
+    };
+    let network = match &s.network {
+        Some(n) => format!(
+            "{{\"interface\":\"{}\",\"down_bytes_per_sec\":{:.0},\"up_bytes_per_sec\":{:.0}}}",
+            json_escape(&n.interface),
+            n.down_bytes_per_sec,
+            n.up_bytes_per_sec,
+        ),
+        None => "null".to_string(),
+    };
+    let notes: Vec<String> = s
+        .notes
+        .iter()
+        .map(|n| format!("\"{}\"", json_escape(n)))
+        .collect();
+    let fps = format!(
+        "{{\"fps\":{},\"average\":{},\"one_percent_low\":{},\"game_name\":{},\"rtss_running\":{}}}",
+        opt_f64(s.fps.fps, 0),
+        opt_f64(s.fps.average, 0),
+        opt_f64(s.fps.one_percent_low, 0),
+        opt_str(&s.fps.game_name),
+        s.fps.rtss_running,
+    );
+    format!(
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        json_escape(&s.cpu_name),
+        s.cpu_percent.clamp(0.0, 100.0),
+        s.cpu_cores,
+        opt_f64(s.cpu_temperature_c, 1),
+        opt_f64(s.cpu_power_w, 1),
+        opt_str(&s.cpu_sensor_source),
+        s.ram_total_bytes,
+        s.ram_used_bytes,
+        gib(s.ram_total_bytes),
+        gib(s.ram_used_bytes),
+        percent_used(s.ram_used_bytes, s.ram_total_bytes),
+        s.uptime_seconds,
+        gpu,
+        network,
+        opt_f64(s.power_total_w, 1),
+        s.ping_ms.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+        fps,
+        disks.join(","),
+        notes.join(","),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// ADL PMLog (driver AMD): indices do enum ADL_PMLOG_SENSORS.
+// ---------------------------------------------------------------------------
+
+pub mod pmlog {
+    pub const CLK_GFXCLK: usize = 1;
+    pub const CLK_MEMCLK: usize = 2;
+    pub const TEMPERATURE_EDGE: usize = 8;
+    pub const TEMPERATURE_MEM: usize = 9;
+    pub const FAN_RPM: usize = 14;
+    pub const FAN_PERCENTAGE: usize = 15;
+    pub const INFO_ACTIVITY_GFX: usize = 19;
+    pub const ASIC_POWER: usize = 23;
+    /// RDNA3 (RX 7800 XT) expoe a potencia da placa no sensor 73;
+    /// o 23 (ASIC) vem nao suportado. LibreHardwareMonitor faz o mesmo.
+    pub const BOARD_POWER: usize = 73;
+    pub const TEMPERATURE_HOTSPOT: usize = 27;
+    pub const TEMPERATURE_CPU: usize = 32;
+    pub const CPU_POWER: usize = 33;
+}
+
+/// Valor de um sensor PMLog: so vale se o driver marcou supported.
+/// Faixa plausivel barra lixo (ex.: -1, 9999) virando numero na tela.
+pub fn pmlog_value(sensors: &[(bool, i32)], index: usize, min: i32, max: i32) -> Option<f64> {
+    let (supported, value) = sensors.get(index)?;
+    if *supported && *value >= min && *value <= max {
+        Some(*value as f64)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Memoria compartilhada (MSI Afterburner MAHM / HWiNFO): leituras genericas.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedReading {
+    pub name: String,
+    pub unit: String,
+    pub value: f64,
+}
+
+fn norm(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// Acha leitura por nomes exatos (Afterburner usa nomes fixos em ingles).
+pub fn find_exact<'a>(readings: &'a [SharedReading], names: &[&str]) -> Option<&'a SharedReading> {
+    readings
+        .iter()
+        .find(|r| names.iter().any(|n| norm(&r.name) == *n) && r.value.is_finite())
+}
+
+/// Acha leitura HWiNFO por rotulo contendo todos os termos e unidade.
+pub fn find_hwinfo<'a>(
+    readings: &'a [SharedReading],
+    terms: &[&str],
+    avoid: &[&str],
+    unit_hint: &str,
+) -> Option<&'a SharedReading> {
+    readings.iter().find(|r| {
+        let name = norm(&r.name);
+        r.value.is_finite()
+            && terms.iter().all(|t| name.contains(t))
+            && !avoid.iter().any(|a| name.contains(a))
+            && (unit_hint.is_empty() || norm(&r.unit).contains(unit_hint))
+    })
+}
+
+/// Temperatura plausivel de CPU/GPU (0..=130 C); fora disso, descarta.
+pub fn plausible_temp(v: f64) -> Option<f64> {
+    if (1.0..=130.0).contains(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Potencia plausivel (0..=1000 W).
+pub fn plausible_power(v: f64) -> Option<f64> {
+    if (0.0..=1000.0).contains(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Temperatura de disco: STORAGE_TEMPERATURE_DATA_DESCRIPTOR.
+// ---------------------------------------------------------------------------
+
+/// Extrai a temperatura (C) do descritor devolvido pelo
+/// IOCTL_STORAGE_QUERY_PROPERTY / StorageDeviceTemperatureProperty.
+/// Layout conferido no PC real: cabecalho de 24 bytes (Version u32,
+/// Size u32, Critical i16, Warning i16, InfoCount u16 em 12, reservado),
+/// depois InfoCount registros de 12 bytes a partir do byte 24
+/// (Index u16, Temperature i16, ...). Temperatura negativa
+/// ou absurda = None (driver sem suporte costuma devolver lixo).
+pub fn parse_temperature_descriptor(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 24 + 12 {
+        return None;
+    }
+    let info_count = u16::from_le_bytes([bytes[12], bytes[13]]) as usize;
+    if info_count == 0 || info_count > 16 {
+        return None;
+    }
+    let mut best: Option<i16> = None;
+    for i in 0..info_count {
+        let off = 24 + i * 12;
+        if off + 4 > bytes.len() {
+            break;
+        }
+        let temp = i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]);
+        if (1..=100).contains(&temp) {
+            best = Some(best.map_or(temp, |b| b.max(temp)));
+        }
+    }
+    best.map(|t| t as f64)
+}
+
+// ---------------------------------------------------------------------------
+// Rede: escolha da interface ativa.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetCandidate {
+    pub name: String,
+    pub total_received: u64,
+    pub total_transmitted: u64,
+}
+
+const VIRTUAL_HINTS: &[&str] = &[
+    "loopback",
+    "vmware",
+    "hyper-v",
+    "vethernet",
+    "tailscale",
+    "vpn",
+    "virtual",
+    "bluetooth",
+    "wsl",
+];
+
+/// Interface ativa = fisica (nao virtual) com mais trafego acumulado.
+/// Sem nenhuma fisica, cai para a de maior trafego entre as demais.
+pub fn pick_network_interface(candidates: &[NetCandidate]) -> Option<&NetCandidate> {
+    let traffic = |c: &NetCandidate| c.total_received.saturating_add(c.total_transmitted);
+    let physical: Vec<&NetCandidate> = candidates
+        .iter()
+        .filter(|c| {
+            let n = norm(&c.name);
+            !VIRTUAL_HINTS.iter().any(|h| n.contains(h))
+        })
+        .collect();
+    let pool: Vec<&NetCandidate> = if physical.is_empty() {
+        candidates.iter().collect()
+    } else {
+        physical
+    };
+    pool.into_iter().max_by_key(|c| traffic(c))
+}
+
+// ---------------------------------------------------------------------------
+// RTSS (Global\RTSSSharedMemoryV2): mesmo formato que o Sensors.cs do
+// painel atual le. Cabecalho: assinatura 'RTSS' @0, appEntrySize @8,
+// appArrOffset @12, appArrSize @16. Entrada do app: PID @0, nome ANSI
+// de 260 bytes @4, e os campos de frames/tempo nos offsets abaixo
+// (variam por versao do RTSS; tenta todos, igual ao painel atual).
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RtssApp {
+    pub pid: u32,
+    pub name: String,
+    pub fps: f64,
+}
+
+const RTSS_OFFSET_SETS: [(usize, usize, usize); 4] = [
+    (276, 268, 272), // frames, time0, time1
+    (532, 524, 528),
+    (796, 800, 804),
+    (280, 284, 288),
+];
+
+fn rd_u32(b: &[u8], off: usize) -> Option<u32> {
+    b.get(off..off + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+/// Le as entradas de app do mapa do RTSS. None = mapa invalido/ausente.
+/// Lista vazia = RTSS aberto mas sem jogo capturado.
+/// Assinatura real conferida no PC (25/12/2026, RTSS v2.15): bytes
+/// "SSTR" = 0x52545353 (multichar 'RTSS' do SDK). O Sensors.cs do
+/// painel atual compara com 0x53535452 e por isso nao enxerga mais
+/// o RTSS; aceitamos as duas para nao quebrar em versao antiga.
+pub fn parse_rtss(data: &[u8]) -> Option<Vec<RtssApp>> {
+    if data.len() < 20 || !matches!(rd_u32(data, 0)?, 0x5254_5353 | 0x5353_5452) {
+        return None;
+    }
+    let entry_size = rd_u32(data, 8)? as usize;
+    let arr_offset = rd_u32(data, 12)? as usize;
+    let arr_size = rd_u32(data, 16)? as usize;
+    if entry_size == 0 || arr_size > 256 {
+        return None;
+    }
+    if arr_offset.checked_add(arr_size.checked_mul(entry_size)?)? > data.len() {
+        return None;
+    }
+    let mut apps = Vec::new();
+    for i in 0..arr_size {
+        let b = arr_offset + i * entry_size;
+        let pid = rd_u32(data, b).unwrap_or(0);
+        if pid == 0 {
+            continue;
+        }
+        let name_bytes = data.get(b + 4..b + 4 + 260).unwrap_or(&[]);
+        let end = name_bytes.iter().position(|&c| c == 0).unwrap_or(name_bytes.len());
+        let name = String::from_utf8_lossy(&name_bytes[..end]).trim().to_string();
+        let mut best = 0.0f64;
+        for (o_frames, o_time0, o_time1) in RTSS_OFFSET_SETS {
+            if entry_size <= o_frames + 4 {
+                continue;
+            }
+            let frames = rd_u32(data, b + o_frames).unwrap_or(0) as f64;
+            let time0 = rd_u32(data, b + o_time0).unwrap_or(0) as f64;
+            let time1 = rd_u32(data, b + o_time1).unwrap_or(0) as f64;
+            let elapsed = (time1 - time0) / 1000.0;
+            if frames > 0.0 && elapsed > 0.01 {
+                let fps = frames / elapsed;
+                if fps > 0.0 && fps < 5000.0 && fps > best {
+                    best = fps;
+                }
+            }
+        }
+        if best > 0.0 && !name.is_empty() {
+            apps.push(RtssApp { pid, name, fps: best });
+        }
+    }
+    Some(apps)
+}
+
+/// Media e 1% low das amostras de FPS (mesma conta do Get-FpsStats do
+/// painel atual: ordena e pega o indice floor(1% * (n-1))).
+pub fn fps_stats(samples: &[f64]) -> (Option<f64>, Option<f64>) {
+    let mut valid: Vec<f64> = samples.iter().copied().filter(|v| *v > 0.0 && v.is_finite()).collect();
+    if valid.is_empty() {
+        return (None, None);
+    }
+    let average = valid.iter().sum::<f64>() / valid.len() as f64;
+    valid.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let index = (0.01 * (valid.len() - 1) as f64).floor() as usize;
+    (Some(average), Some(valid[index]))
+}
+
+/// Consumo somado CPU+GPU (W). Com uma fonte so, soma o que tem
+/// (continua sendo soma parcial); sem nenhuma, None.
+pub fn power_total(cpu_w: Option<f64>, gpu_w: Option<f64>) -> Option<f64> {
+    match (cpu_w, gpu_w) {
+        (Some(c), Some(g)) => Some(c + g),
+        (Some(c), None) => Some(c),
+        (None, Some(g)) => Some(g),
+        (None, None) => None,
+    }
+}
+
+/// Custo por hora (R$/h) de uma potencia em W com a tarifa R$/kWh.
+pub fn cost_per_hour(power_w: f64, tarifa_kwh: f64) -> f64 {
+    power_w / 1000.0 * tarifa_kwh
+}
+
+// ---------------------------------------------------------------------------
+// Configuracao do painel Rust (config.json legivel ao lado do exe).
+// Parser minimo do nosso proprio arquivo, tolerante: campo ausente ou
+// invalido cai no padrao, nunca quebra a abertura.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub tamanho_letras_percent: u32,
+    pub tema: String, // "escuro" | "claro" | "daltonico"
+    pub tarifa_kwh: f64,
+    pub avisos: bool,
+    pub som_aviso: bool,
+    pub celular_ligado: bool,
+    pub celular_porta: u16,
+    pub celular_senha: String,
+    pub ping_host: String,
+    /// Fase 4 (troca definitiva): apenas preparados, NAO ativados.
+    pub iniciar_com_windows: bool,
+    pub atalho_oficial: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            tamanho_letras_percent: 120,
+            tema: "escuro".into(),
+            tarifa_kwh: 0.90,
+            avisos: true,
+            som_aviso: true,
+            celular_ligado: false,
+            celular_porta: 8080,
+            celular_senha: String::new(),
+            ping_host: "8.8.8.8".into(),
+            iniciar_com_windows: false,
+            atalho_oficial: false,
+        }
+    }
+}
+
+fn cfg_num(text: &str, key: &str) -> Option<f64> {
+    let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = text[at..].trim_start_matches([':', ' ', '\t', '\r', '\n']);
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+fn cfg_bool(text: &str, key: &str) -> Option<bool> {
+    let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = text[at..].trim_start_matches([':', ' ', '\t', '\r', '\n']);
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn cfg_str(text: &str, key: &str) -> Option<String> {
+    let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = text[at..].trim_start_matches([':', ' ', '\t', '\r', '\n']);
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(other) => out.push(other),
+                None => return None,
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+pub fn parse_config(text: &str) -> Config {
+    let d = Config::default();
+    let tema = cfg_str(text, "tema").unwrap_or_else(|| d.tema.clone());
+    Config {
+        tamanho_letras_percent: cfg_num(text, "tamanho_letras_percent")
+            .map(|v| (v as u32).clamp(90, 150))
+            .unwrap_or(d.tamanho_letras_percent),
+        tema: if ["escuro", "claro", "daltonico"].contains(&tema.as_str()) {
+            tema
+        } else {
+            d.tema
+        },
+        tarifa_kwh: cfg_num(text, "tarifa_kwh")
+            .filter(|v| *v > 0.0 && *v < 100.0)
+            .unwrap_or(d.tarifa_kwh),
+        avisos: cfg_bool(text, "avisos").unwrap_or(d.avisos),
+        som_aviso: cfg_bool(text, "som_aviso").unwrap_or(d.som_aviso),
+        celular_ligado: cfg_bool(text, "celular_ligado").unwrap_or(d.celular_ligado),
+        celular_porta: cfg_num(text, "celular_porta")
+            .map(|v| v as u32)
+            .filter(|v| (1024..=65535).contains(v))
+            .map(|v| v as u16)
+            .unwrap_or(d.celular_porta),
+        celular_senha: cfg_str(text, "celular_senha").unwrap_or_default(),
+        ping_host: cfg_str(text, "ping_host")
+            .filter(|s| !s.trim().is_empty() && s.len() <= 64)
+            .unwrap_or(d.ping_host),
+        iniciar_com_windows: cfg_bool(text, "iniciar_com_windows").unwrap_or(false),
+        atalho_oficial: cfg_bool(text, "atalho_oficial").unwrap_or(false),
+    }
+}
+
+pub fn format_config(c: &Config) -> String {
+    format!(
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {}\n}}\n",
+        c.tamanho_letras_percent,
+        json_escape(&c.tema),
+        c.tarifa_kwh,
+        c.avisos,
+        c.som_aviso,
+        c.celular_ligado,
+        c.celular_porta,
+        json_escape(&c.celular_senha),
+        json_escape(&c.ping_host),
+        c.iniciar_com_windows,
+        c.atalho_oficial,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Recordes persistentes (recordes-rust.json, arquivo proprio; nao mexe
+// nos recordes do painel atual).
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Records {
+    pub maior_temp_cpu_c: Option<f64>,
+    pub maior_temp_gpu_c: Option<f64>,
+    pub maior_carga_cpu_percent: Option<f64>,
+    pub maior_carga_gpu_percent: Option<f64>,
+    pub maior_fps: Option<f64>,
+    pub atualizado_em_unix: u64,
+}
+
+impl Records {
+    /// Atualiza os maximos a partir de um snapshot. Devolve true se
+    /// algum recorde mudou (ai vale gravar o arquivo).
+    pub fn update(&mut self, s: &Snapshot, now_unix: u64) -> bool {
+        let mut changed = false;
+        let mut bump = |slot: &mut Option<f64>, value: Option<f64>| {
+            if let Some(v) = value.filter(|v| v.is_finite() && *v > 0.0) {
+                if slot.map_or(true, |cur| v > cur) {
+                    *slot = Some(v);
+                    changed = true;
+                }
+            }
+        };
+        bump(&mut self.maior_temp_cpu_c, s.cpu_temperature_c);
+        bump(&mut self.maior_temp_gpu_c, s.gpu.as_ref().and_then(|g| g.temperature_c));
+        bump(&mut self.maior_carga_cpu_percent, Some(s.cpu_percent as f64));
+        bump(&mut self.maior_carga_gpu_percent, s.gpu.as_ref().and_then(|g| g.usage_percent));
+        bump(&mut self.maior_fps, s.fps.fps);
+        if changed {
+            self.atualizado_em_unix = now_unix;
+        }
+        changed
+    }
+
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"maior_temp_cpu_c\":{},\"maior_temp_gpu_c\":{},\"maior_carga_cpu_percent\":{},\"maior_carga_gpu_percent\":{},\"maior_fps\":{},\"atualizado_em_unix\":{}}}",
+            opt_f64(self.maior_temp_cpu_c, 1),
+            opt_f64(self.maior_temp_gpu_c, 1),
+            opt_f64(self.maior_carga_cpu_percent, 0),
+            opt_f64(self.maior_carga_gpu_percent, 0),
+            opt_f64(self.maior_fps, 0),
+            self.atualizado_em_unix,
+        )
+    }
+
+    pub fn parse(text: &str) -> Records {
+        Records {
+            maior_temp_cpu_c: cfg_num(text, "maior_temp_cpu_c"),
+            maior_temp_gpu_c: cfg_num(text, "maior_temp_gpu_c"),
+            maior_carga_cpu_percent: cfg_num(text, "maior_carga_cpu_percent"),
+            maior_carga_gpu_percent: cfg_num(text, "maior_carga_gpu_percent"),
+            maior_fps: cfg_num(text, "maior_fps"),
+            atualizado_em_unix: cfg_num(text, "atualizado_em_unix").map(|v| v as u64).unwrap_or(0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_basico() {
+        assert_eq!(percent_used(50, 100), 50.0);
+        assert_eq!(percent_used(0, 100), 0.0);
+        assert_eq!(percent_used(100, 100), 100.0);
+        assert_eq!(percent_used(10, 0), 0.0);
+        assert_eq!(percent_used(200, 100), 100.0);
+    }
+
+    #[test]
+    fn gib_conversao() {
+        assert_eq!(gib(1_073_741_824), 1.0);
+        assert_eq!(gib(0), 0.0);
+    }
+
+    #[test]
+    fn escape_de_caminho_windows() {
+        assert_eq!(json_escape("C:\\"), "C:\\\\");
+        assert_eq!(json_escape("a\"b"), "a\\\"b");
+    }
+
+    #[test]
+    fn rate_basico_e_reset() {
+        assert_eq!(rate_per_sec(1000, 3000, 2.0), 1000.0);
+        assert_eq!(rate_per_sec(3000, 1000, 1.0), 0.0); // contador resetou
+        assert_eq!(rate_per_sec(0, 100, 0.0), 0.0);
+    }
+
+    #[test]
+    fn pmlog_so_suportado_e_plausivel() {
+        let sensors = vec![(false, 50), (true, 2400), (true, -1), (true, 9999)];
+        assert_eq!(pmlog_value(&sensors, 0, 0, 100), None);
+        assert_eq!(pmlog_value(&sensors, 1, 0, 5000), Some(2400.0));
+        assert_eq!(pmlog_value(&sensors, 2, 0, 100), None);
+        assert_eq!(pmlog_value(&sensors, 3, 0, 130), None);
+        assert_eq!(pmlog_value(&sensors, 99, 0, 100), None);
+    }
+
+    #[test]
+    fn temperatura_descritor_valido() {
+        let mut b = vec![0u8; 24 + 24];
+        b[12] = 2; // InfoCount
+        b[24 + 2] = 41; // temp registro 0
+        b[24 + 12 + 2] = 44; // temp registro 1 (maior)
+        assert_eq!(parse_temperature_descriptor(&b), Some(44.0));
+    }
+
+    #[test]
+    fn temperatura_descritor_lixo() {
+        assert_eq!(parse_temperature_descriptor(&[]), None);
+        let mut b = vec![0u8; 24 + 12];
+        b[12] = 1;
+        b[26] = 0xFF;
+        b[27] = 0xFF; // -1
+        assert_eq!(parse_temperature_descriptor(&b), None);
+        let mut c = vec![0u8; 24 + 12];
+        c[12] = 0; // sem registros
+        c[26] = 40;
+        assert_eq!(parse_temperature_descriptor(&c), None);
+    }
+
+    #[test]
+    fn rede_ignora_virtual() {
+        let cands = vec![
+            NetCandidate { name: "Tailscale".into(), total_received: 9_000_000_000, total_transmitted: 9_000_000_000 },
+            NetCandidate { name: "Ethernet".into(), total_received: 5_000_000, total_transmitted: 1_000_000 },
+            NetCandidate { name: "VMware Network Adapter VMnet8".into(), total_received: 8_000_000_000, total_transmitted: 0 },
+        ];
+        assert_eq!(pick_network_interface(&cands).unwrap().name, "Ethernet");
+        assert!(pick_network_interface(&[]).is_none());
+    }
+
+    #[test]
+    fn shared_find() {
+        let r = vec![
+            SharedReading { name: "GPU temperature".into(), unit: "C".into(), value: 55.0 },
+            SharedReading { name: "CPU temperature".into(), unit: "C".into(), value: 62.0 },
+            SharedReading { name: "CPU Package Power".into(), unit: "W".into(), value: 45.0 },
+        ];
+        assert_eq!(find_exact(&r, &["cpu temperature"]).unwrap().value, 62.0);
+        assert_eq!(find_hwinfo(&r, &["cpu", "power"], &[], "w").unwrap().value, 45.0);
+        assert!(find_exact(&r, &["fan speed"]).is_none());
+    }
+
+    #[test]
+    fn plausibilidade() {
+        assert_eq!(plausible_temp(62.0), Some(62.0));
+        assert_eq!(plausible_temp(0.0), None);
+        assert_eq!(plausible_temp(999.0), None);
+        assert_eq!(plausible_power(180.0), Some(180.0));
+        assert_eq!(plausible_power(-5.0), None);
+    }
+
+    #[test]
+    fn json_v3_com_nulls() {
+        let s = Snapshot {
+            cpu_name: "AMD Ryzen 5 5600X".into(),
+            cpu_percent: 12.34,
+            cpu_cores: 12,
+            cpu_temperature_c: None,
+            cpu_power_w: Some(45.26),
+            cpu_sensor_source: Some("msi-afterburner".into()),
+            ram_total_bytes: 34_359_738_368,
+            ram_used_bytes: 17_179_869_184,
+            uptime_seconds: 3600,
+            gpu: Some(GpuInfo {
+                name: "AMD Radeon RX 7800 XT".into(),
+                usage_percent: Some(37.0),
+                vram_total_bytes: Some(17_179_869_184),
+                source: "adl-pmlog".into(),
+                ..Default::default()
+            }),
+            network: Some(NetworkInfo {
+                interface: "Ethernet".into(),
+                down_bytes_per_sec: 125_000.0,
+                up_bytes_per_sec: 8_000.0,
+            }),
+            power_total_w: Some(122.3),
+            ping_ms: Some(9),
+            fps: FpsInfo {
+                fps: Some(144.0),
+                average: Some(138.0),
+                one_percent_low: Some(99.0),
+                game_name: Some("jogo.exe".into()),
+                rtss_running: true,
+            },
+            disks: vec![DiskInfo {
+                mount: "C:\\".into(),
+                total_bytes: 1_073_741_824_000,
+                free_bytes: 536_870_912_000,
+                temperature_c: Some(44.0),
+                physical_disk: Some(1),
+                model: Some("Asgard AN4+".into()),
+            }],
+            notes: vec!["cpu_temperature_c: sem fonte aberta".into()],
+        };
+        let j = snapshot_to_json(&s);
+        assert!(j.contains("\"schema\":3"), "{j}");
+        assert!(j.contains("\"power_total_w\":122.3"), "{j}");
+        assert!(j.contains("\"ping_ms\":9"), "{j}");
+        assert!(j.contains("\"one_percent_low\":99"), "{j}");
+        assert!(j.contains("\"game_name\":\"jogo.exe\""), "{j}");
+        assert!(j.contains("\"cpu_temperature_c\":null"), "{j}");
+        assert!(j.contains("\"cpu_power_w\":45.3"), "{j}");
+        assert!(j.contains("\"usage_percent\":37.0"), "{j}");
+        assert!(j.contains("\"vram_used_bytes\":null"), "{j}");
+        assert!(j.contains("\"temperature_c\":44.0"), "{j}");
+        assert!(j.contains("\"down_bytes_per_sec\":125000"), "{j}");
+        assert!(j.starts_with('{') && j.ends_with('}'));
+    }
+
+    fn rtss_map(apps: &[(u32, &str, u32, u32, u32)]) -> Vec<u8> {
+        // entry_size 1024, arr_offset 64; campos no primeiro offset set.
+        let mut b = vec![0u8; 64 + apps.len() * 1024];
+        b[0..4].copy_from_slice(&0x5254_5353u32.to_le_bytes()); // "SSTR" real
+        b[8..12].copy_from_slice(&1024u32.to_le_bytes());
+        b[12..16].copy_from_slice(&64u32.to_le_bytes());
+        b[16..20].copy_from_slice(&(apps.len() as u32).to_le_bytes());
+        for (i, (pid, name, frames, t0, t1)) in apps.iter().enumerate() {
+            let base = 64 + i * 1024;
+            b[base..base + 4].copy_from_slice(&pid.to_le_bytes());
+            b[base + 4..base + 4 + name.len()].copy_from_slice(name.as_bytes());
+            b[base + 276..base + 280].copy_from_slice(&frames.to_le_bytes());
+            b[base + 268..base + 272].copy_from_slice(&t0.to_le_bytes());
+            b[base + 272..base + 276].copy_from_slice(&t1.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn rtss_com_jogo_e_sem_jogo() {
+        let m = rtss_map(&[(1234, "jogo.exe", 1440, 1000, 11000), (0, "", 0, 0, 0)]);
+        let apps = parse_rtss(&m).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].name, "jogo.exe");
+        assert_eq!(apps[0].fps, 144.0);
+        // RTSS aberto sem captura: lista vazia, nao erro.
+        assert_eq!(parse_rtss(&rtss_map(&[])), Some(vec![]));
+        // Assinatura errada / mapa curto: None.
+        assert_eq!(parse_rtss(&[0u8; 64]), None);
+        assert_eq!(parse_rtss(&[]), None);
+    }
+
+    #[test]
+    fn fps_stats_media_e_low() {
+        let (avg, low) = fps_stats(&[100.0, 120.0, 80.0, 0.0, -5.0]);
+        assert_eq!(avg, Some(100.0));
+        assert_eq!(low, Some(80.0));
+        assert_eq!(fps_stats(&[]), (None, None));
+        let many: Vec<f64> = (1..=100).map(|v| v as f64).collect();
+        let (avg, low) = fps_stats(&many);
+        assert_eq!(avg, Some(50.5));
+        assert_eq!(low, Some(1.0)); // floor(0.01*99)=0, igual ao painel atual
+    }
+
+    #[test]
+    fn potencia_total_e_custo() {
+        assert_eq!(power_total(Some(70.0), Some(80.0)), Some(150.0));
+        assert_eq!(power_total(None, Some(80.0)), Some(80.0));
+        assert_eq!(power_total(None, None), None);
+        // 150 W com tarifa 0,90 = R$ 0,135/h
+        assert!((cost_per_hour(150.0, 0.90) - 0.135).abs() < 1e-9);
+    }
+
+    #[test]
+    fn config_ida_e_volta_e_lixo() {
+        let c = Config {
+            tamanho_letras_percent: 135,
+            tema: "daltonico".into(),
+            tarifa_kwh: 0.90,
+            avisos: true,
+            som_aviso: false,
+            celular_ligado: true,
+            celular_porta: 8080,
+            celular_senha: "segredo \"x\"".into(),
+            ping_host: "8.8.8.8".into(),
+            iniciar_com_windows: false,
+            atalho_oficial: false,
+        };
+        assert_eq!(parse_config(&format_config(&c)), c);
+        // Lixo/ausente = padroes (celular desligado, tarifa 0,90).
+        let d = parse_config("nada a ver");
+        assert_eq!(d, Config::default());
+        assert!(!d.celular_ligado && d.tarifa_kwh == 0.90);
+        // Valores fora da faixa sao limitados, nao quebram.
+        let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"roxo\", \"celular_porta\": 80}");
+        assert_eq!(e.tamanho_letras_percent, 150);
+        assert_eq!(e.tema, "escuro");
+        assert_eq!(e.celular_porta, 8080);
+    }
+
+    #[test]
+    fn recordes_so_sobem() {
+        let mut r = Records::default();
+        let mut s = Snapshot {
+            cpu_name: "CPU".into(),
+            cpu_percent: 50.0,
+            cpu_cores: 12,
+            cpu_temperature_c: Some(60.0),
+            cpu_power_w: None,
+            cpu_sensor_source: None,
+            ram_total_bytes: 1,
+            ram_used_bytes: 0,
+            uptime_seconds: 1,
+            gpu: Some(GpuInfo {
+                temperature_c: Some(52.0),
+                usage_percent: Some(90.0),
+                ..Default::default()
+            }),
+            network: None,
+            power_total_w: None,
+            ping_ms: None,
+            fps: FpsInfo { fps: Some(144.0), ..Default::default() },
+            disks: vec![],
+            notes: vec![],
+        };
+        assert!(r.update(&s, 1000));
+        assert_eq!(r.maior_temp_gpu_c, Some(52.0));
+        assert_eq!(r.maior_fps, Some(144.0));
+        assert_eq!(r.atualizado_em_unix, 1000);
+        // Leitura menor nao muda nada nem o carimbo.
+        s.cpu_temperature_c = Some(40.0);
+        s.fps.fps = Some(60.0);
+        assert!(!r.update(&s, 2000));
+        assert_eq!(r.maior_temp_cpu_c, Some(60.0));
+        assert_eq!(r.atualizado_em_unix, 1000);
+        // Ida e volta pelo arquivo.
+        assert_eq!(Records::parse(&r.to_json()), r);
+    }
+}

@@ -1,6 +1,11 @@
+/target/
+*.exe
 *.log
 *.tmp
 *.bak
 dist/
-sessoes.json
+config.json
+recordes-rust.json
 recordes.json
+sessoes.json
+window-state.json

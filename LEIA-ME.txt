@@ -1,0 +1,53 @@
+Sensor Panel 1.0.0 — Rust
+=========================
+
+Painel de sensores para Windows, feito para telinha secundária de
+1280x400. Exe único, sem instalador e sem PowerShell.
+
+COMO ABRIR
+  sensor-panel-ui.exe nesta pasta.
+  Ele procura um monitor 1280x400 e abre em TELA CHEIA sem moldura
+  nele; sem essa telinha, abre em janela comum.
+  Esc ou F11: alterna tela cheia/janela.
+  Tecla C ou engrenagem no canto superior direito (passando o
+  mouse): configurações.
+  Exe novo sem assinatura pode gerar um aviso do antivírus na
+  primeira abertura.
+
+O QUE MOSTRA (atualiza a cada 1s)
+  GPU (1ª coluna) · CPU (2ª) · Memória (3ª, com consumo CPU+GPU em W
+  e custo R$/h) · Desempenho (4ª: relógio, FPS via RTSS com média e
+  1% low, rede, ping, discos, recordes). Mini-gráficos de 5 minutos.
+  Carga da GPU mostra dois números rotulados: driver AMD (ADL) e MSI
+  Afterburner — medem de formas diferentes; temperatura, potência e
+  ventoinha batem.
+  Sem fonte de sensor = "--", nunca número inventado (ex.:
+  temperatura de alguns SSDs SATA sem admin; CPU sem
+  Afterburner/HWiNFO abertos; FPS sem jogo).
+
+REQUISITOS
+  Windows 10/11 com WebView2 (já vem no Windows 11).
+  GPU AMD: lida direto do driver, sem programa extra.
+  Temperatura/potência da CPU: MSI Afterburner ou HWiNFO abertos.
+  FPS: RTSS (acompanha o MSI Afterburner) com o jogo aberto.
+
+CONFIGURAÇÕES (tecla C, salva em config.json nesta pasta)
+  Tamanho das letras 90-150%, tema escuro/claro/daltônico, tarifa de
+  energia (ajuste para a sua conta de luz), host do ping, avisos de
+  crítico (cartão pisca a partir de 85 °C) e som do aviso, iniciar
+  com o Windows.
+  Ver no celular: servidor só da rede de casa, desligado por padrão,
+  com senha (gerada ao ligar se estiver vazia). O QR code leva só o
+  endereço, nunca a senha. Não abra a porta no roteador. Na primeira
+  vez o Firewall do Windows pede permissão: permitir só redes
+  privadas.
+
+RECORDES
+  recordes-rust.json nesta pasta (máximos de temperatura/carga/FPS).
+
+NÚCLEO (terminal, nesta pasta)
+  sensor-core.exe --once    uma leitura em JSON e sai
+  sensor-core.exe --watch   JSON a cada 1 segundo (Ctrl+C para parar)
+
+Código-fonte e mais detalhes: https://github.com/sugyua/sensor-panel
+Licença MIT.

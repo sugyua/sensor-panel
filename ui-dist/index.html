@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-tema="escuro">
+<head>
+<meta charset="utf-8">
+<title>Sensor Panel</title>
+<style>
+  /* Letras grandes: base pensada para 120% (padrao);
+     --fs escala 90-150% a partir dai (configuracoes). */
+  :root { --fs: 1; }
+  html { font-size: calc(clamp(13px, calc(10px + 0.62vw), 22px) * var(--fs)); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    --bg: #0d1017; --card1: #151a24; --card2: #11151f; --border: #232b3a;
+    --text: #e8edf5; --muted: #8b96ab; --bar-bg: #1e2635; --note-b: #c3ccdd;
+    --ok: #4ade80; --warn: #fbbf24; --crit: #f87171;
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    user-select: none; cursor: default;
+  }
+  html[data-tema="claro"] body {
+    --bg: #eef1f6; --card1: #ffffff; --card2: #f4f6fa; --border: #d3dae6;
+    --text: #16202e; --muted: #5b6a7f; --bar-bg: #dde4ee; --note-b: #334155;
+    --ok: #16a34a; --warn: #d97706; --crit: #dc2626;
+  }
+  html[data-tema="daltonico"] body {
+    --ok: #38bdf8; --warn: #facc15; --crit: #fb7185;
+  }
+  main {
+    flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: .45rem; padding: .45rem .45rem 0; min-height: 0;
+  }
+  section.card {
+    background: linear-gradient(180deg, var(--card1) 0%, var(--card2) 100%);
+    border: 1px solid var(--border); border-left: .28rem solid var(--accent);
+    border-radius: .35rem; padding: .8rem .95rem;
+    display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  }
+  .gpu  { --accent: #4ade80; }
+  .cpu  { --accent: #22d3ee; }
+  .mem  { --accent: #fbbf24; }
+  .perf { --accent: #fb7185; }
+  html[data-tema="daltonico"] .gpu  { --accent: #38bdf8; }
+  html[data-tema="daltonico"] .cpu  { --accent: #fb923c; }
+  html[data-tema="daltonico"] .mem  { --accent: #facc15; }
+  html[data-tema="daltonico"] .perf { --accent: #c084fc; }
+  /* Aviso de critico: cartao pisca (avisos ligados na config). */
+  @keyframes pisca { 0%,100% { box-shadow: inset 0 0 0 2px transparent; }
+                      50% { box-shadow: inset 0 0 0 3px var(--crit); } }
+  section.card.critico { animation: pisca 1s ease-in-out infinite; }
+  h2 {
+    font-size: 1.02rem; font-weight: 700; letter-spacing: .04em;
+    text-transform: uppercase; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; margin-bottom: .55rem;
+  }
+  .big-row { display: flex; align-items: baseline; gap: 1.4rem; }
+  .big { font-size: 2.55rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 1.15rem; font-weight: 700; }
+  .temp-ok { color: var(--ok); } .temp-warn { color: var(--warn); } .temp-crit { color: var(--crit); }
+  .load { color: var(--text); }
+  .labels { display: flex; gap: 1.4rem; margin-top: .35rem; }
+  .labels span, .lbl {
+    font-size: .68rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted);
+  }
+  .bar {
+    position: relative; height: .8rem; background: var(--bar-bg); border-radius: .18rem;
+    margin: .45rem 0 .7rem; overflow: hidden; flex: none;
+  }
+  .bar > i {
+    position: absolute; inset: 0 auto 0 0; width: 0%;
+    background: var(--accent); border-radius: .18rem;
+    transition: width .6s ease, background .3s;
+  }
+  .bar > b {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: .72rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.85);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar.crit > i { background: #ef4444; }
+  .rows { display: flex; flex-direction: column; gap: .5rem; margin-top: auto; }
+  .spark-wrap { flex: none; height: 2.6rem; margin: .5rem 0 .6rem; display: flex; flex-direction: column; }
+  .spark-wrap canvas { flex: 1; width: 100%; min-height: 0; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; }
+  .row .k { font-size: .68rem; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+  .row .v { font-size: .98rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .row .v small { color: var(--muted); font-weight: 500; font-size: .78rem; }
+  .note { font-size: .74rem; color: var(--muted); line-height: 1.35; margin-top: .55rem; }
+  .note b { color: var(--note-b); }
+  .clock { font-size: 2.55rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .date { font-size: .92rem; color: var(--muted); margin-top: .3rem; }
+  /* FPS em destaque (fase 3): numero grande + media/1% low + jogo. */
+  .fps-box { margin-top: .55rem; padding: .45rem .6rem; border: 1px solid var(--border);
+             border-radius: .35rem; background: var(--bar-bg); }
+  .fps-box .fps-big { font-size: 1.7rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .fps-box .fps-big small { font-size: .8rem; color: var(--muted); font-weight: 700; letter-spacing: .1em; }
+  .fps-box .fps-sub { font-size: .82rem; font-weight: 600; margin-top: .25rem; font-variant-numeric: tabular-nums;
+                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fps-box .fps-sub small { color: var(--muted); font-weight: 500; }
+  .disk { margin-top: .5rem; }
+  .disk .row .v { font-size: .96rem; }
+  .disk .bar { height: .55rem; margin: .25rem 0 0; }
+  .disk .bar > i { background: #64748b; }
+  .disk .bar.crit > i { background: #ef4444; }
+  .recordes { font-size: .72rem; color: var(--muted); margin-top: .5rem; white-space: nowrap;
+              overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .recordes b { color: var(--note-b); }
+  footer {
+    flex: none; display: flex; justify-content: space-between; gap: 1rem;
+    padding: .38rem .7rem; font-size: .74rem; color: var(--muted);
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
+  }
+  footer .warn { color: var(--warn); overflow: hidden; text-overflow: ellipsis; }
+  /* Telinha do painel (1280x400): tudo mais compacto para caber
+     sem cortar, mantendo as 4 colunas e as letras grandes. */
+  @media (max-height: 540px) {
+    html { font-size: calc(15px * var(--fs)); }
+    main { gap: .35rem; padding: .35rem .35rem 0; }
+    section.card { padding: .5rem .7rem; }
+    h2 { font-size: .95rem; margin-bottom: .3rem; }
+    .big { font-size: 2.35rem; }
+    .clock { font-size: 1.95rem; }
+    .date { font-size: .8rem; margin-top: .1rem; }
+    .labels { margin-top: .2rem; }
+    .bar { height: .68rem; margin: .3rem 0 .5rem; }
+    .spark-wrap { height: 1.55rem; margin: .35rem 0 .5rem; }
+    .rows { gap: .32rem; }
+    .row .v { font-size: .94rem; }
+    .note { font-size: .72rem; margin-top: .45rem; }
+    .fps-box { margin-top: .4rem; padding: .35rem .55rem; }
+    .fps-box .fps-big { font-size: 1.45rem; }
+    .fps-box .fps-sub { font-size: .78rem; margin-top: .15rem; }
+    .disk { margin-top: .26rem; }
+    .disk .row .v { font-size: .78rem; }
+    .disk .bar { height: .3rem; margin-top: .12rem; }
+    .recordes { margin-top: .35rem; font-size: .68rem; }
+    footer { padding: .22rem .6rem; font-size: .68rem; }
+  }
+  #winbtns {
+    position: fixed; top: .3rem; right: .45rem; z-index: 30;
+    display: flex; gap: .3rem; opacity: 0; transition: opacity .2s;
+  }
+  body:hover #winbtns { opacity: 1; }
+  #winbtns button {
+    background: rgba(30,38,53,.92); color: #c3ccdd; border: 1px solid #2c3648;
+    border-radius: .3rem; width: 1.9rem; height: 1.9rem; font-size: .95rem;
+    cursor: pointer; line-height: 1;
+  }
+  #winbtns button:hover { background: #2c3648; color: #fff; }
+  #btn-close:hover { background: #b91c1c; }
+  /* Configuracoes (engrenagem no canto, ou tecla C) */
+  #config {
+    position: fixed; inset: 0; z-index: 20; display: none;
+    background: rgba(5,8,14,.88); align-items: center; justify-content: center;
+  }
+  #config.aberto { display: flex; }
+  #config .caixa {
+    background: var(--card1); color: var(--text); border: 1px solid var(--border);
+    border-radius: .6rem; padding: 1.1rem 1.3rem; width: min(94vw, 880px);
+    max-height: 94vh; overflow: auto; display: grid;
+    grid-template-columns: 1fr 1fr; gap: .4rem 2rem; font-size: .95rem;
+  }
+  #config h3 { grid-column: 1 / -1; font-size: 1.15rem; margin-bottom: .4rem; }
+  #config label { display: flex; justify-content: space-between; align-items: center;
+                  gap: 1rem; padding: .32rem 0; }
+  #config select, #config input[type="number"], #config input[type="text"],
+  #config input[type="password"] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: .35rem; padding: .35rem .5rem; font-size: .95rem; width: 11rem;
+  }
+  #config input[type="checkbox"] { width: 1.2rem; height: 1.2rem; }
+  #config .dica { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; line-height: 1.4; }
+  #config .botoes { grid-column: 1 / -1; display: flex; gap: .6rem; margin-top: .6rem; }
+  #config .botoes button {
+    padding: .55rem 1.4rem; border-radius: .4rem; border: 1px solid var(--border);
+    background: var(--bar-bg); color: var(--text); font-size: .95rem; font-weight: 700; cursor: pointer;
+  }
+  #config .botoes button.primario { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #qr-area { display: none; align-items: center; gap: 1rem; grid-column: 1 / -1;
+             padding: .5rem 0; }
+  #qr-area svg { width: 150px; height: 150px; background: #fff; border-radius: .4rem; }
+  #qr-area .url { font-weight: 700; word-break: break-all; }
+  @media (max-width: 1050px) {
+    main { grid-template-columns: repeat(2, 1fr); grid-template-rows: 1fr 1fr; }
+    #config .caixa { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="winbtns">
+  <button id="btn-config" title="Configurações (tecla C)">⚙</button>
+  <button id="btn-fs" title="Alternar tela cheia (Esc ou F11)">⛶</button>
+  <button id="btn-close" title="Fechar">✕</button>
+</div>
+<main>
+  <section class="card gpu" id="card-gpu">
+    <h2 id="gpu-name">GPU</h2>
+    <div class="big-row">
+      <div class="big temp-ok" id="gpu-temp">--°C</div>
+      <div class="big load" id="gpu-load">--%</div>
+    </div>
+    <div class="labels"><span>Temperatura</span><span>Carga</span></div>
+    <div class="bar" id="gpu-bar"><i></i><b>--%</b></div>
+    <div class="lbl">VRAM</div>
+    <div class="bar" id="vram-bar"><i></i><b>--</b></div>
+    <div class="spark-wrap"><span class="lbl">Carga · últimos 5 min</span><canvas id="gpu-spark"></canvas></div>
+    <div class="rows">
+      <div class="row"><span class="k">Hotspot / Memória</span><span class="v" id="gpu-hot">--</span></div>
+      <div class="row"><span class="k">Ventoinha</span><span class="v" id="gpu-fan">--</span></div>
+      <div class="row"><span class="k">Potência</span><span class="v" id="gpu-power">--</span></div>
+      <div class="row"><span class="k">Clocks</span><span class="v" id="gpu-clocks">--</span></div>
+    </div>
+    <p class="note" id="gpu-note">Fonte: driver AMD (ADL), sem depender do Afterburner.</p>
+  </section>
+
+  <section class="card cpu" id="card-cpu">
+    <h2 id="cpu-name">CPU</h2>
+    <div class="big-row">
+      <div class="big temp-ok" id="cpu-temp">--°C</div>
+      <div class="big load" id="cpu-load">--%</div>
+    </div>
+    <div class="labels"><span>Temperatura</span><span>Carga</span></div>
+    <div class="bar" id="cpu-bar"><i></i><b>--%</b></div>
+    <div class="spark-wrap"><span class="lbl">Carga · últimos 5 min</span><canvas id="cpu-spark"></canvas></div>
+    <div class="rows">
+      <div class="row"><span class="k">Potência</span><span class="v" id="cpu-power">--</span></div>
+      <div class="row"><span class="k">Núcleos</span><span class="v" id="cpu-cores">--</span></div>
+      <div class="row"><span class="k">Temp. mín / máx</span><span class="v" id="cpu-minmax">--</span></div>
+      <div class="row"><span class="k">Fonte do sensor</span><span class="v" id="cpu-source">--</span></div>
+    </div>
+    <p class="note" id="cpu-note">Temperatura e potência vêm do Afterburner/HWiNFO quando abertos, igual ao painel atual.</p>
+  </section>
+
+  <section class="card mem">
+    <h2>Memória</h2>
+    <div class="big-row"><div class="big" id="ram-pct" style="color:var(--warn)">--%</div></div>
+    <div class="labels"><span>Em uso</span></div>
+    <div class="bar" id="ram-bar"><i></i><b>--%</b></div>
+    <div class="spark-wrap"><span class="lbl">Uso · últimos 5 min</span><canvas id="ram-spark"></canvas></div>
+    <div class="rows">
+      <div class="row"><span class="k">Usada</span><span class="v" id="ram-used">--</span></div>
+      <div class="row"><span class="k">Livre</span><span class="v" id="ram-free">--</span></div>
+      <div class="row"><span class="k">Total</span><span class="v" id="ram-total">--</span></div>
+      <div class="row"><span class="k">Consumo CPU+GPU</span><span class="v" id="power-total">--</span></div>
+      <div class="row"><span class="k">Custo (soma parcial)</span><span class="v" id="power-cost">--</span></div>
+    </div>
+    <p class="note">Consumo é a soma CPU+GPU, não é a tomada. Tarifa nas configurações.</p>
+  </section>
+
+  <section class="card perf">
+    <h2>Desempenho</h2>
+    <div class="clock" id="clock">--:--:--</div>
+    <div class="date" id="date">--</div>
+    <div class="fps-box">
+      <div class="fps-big"><span id="fps-now">--</span> <small>FPS</small></div>
+      <div class="fps-sub" id="fps-sub">MÉDIA -- · 1% LOW -- <small>· sem jogo</small></div>
+    </div>
+    <div class="rows" style="margin-top:.55rem">
+      <div class="row"><span class="k">Download / Upload</span><span class="v"><span id="net-down" style="color:#22d3ee">--</span> <small>/</small> <span id="net-up" style="color:var(--ok)">--</span></span></div>
+      <div class="row"><span class="k">Ping / Rede</span><span class="v"><span id="ping">--</span> <small>·</small> <span id="net-iface">--</span></span></div>
+      <div class="row"><span class="k">Ligado há</span><span class="v" id="uptime">--</span></div>
+    </div>
+    <div id="disks"></div>
+    <div class="recordes" id="recordes">Recordes: --</div>
+  </section>
+</main>
+<footer>
+  <span id="foot-left">Sensor Panel · Rust</span>
+  <span class="warn" id="foot-note"></span>
+  <span id="foot-right">atualiza a cada 1s</span>
+</footer>
+
+<div id="config">
+  <div class="caixa">
+    <h3>Configurações</h3>
+    <label>Tamanho das letras
+      <select id="cfg-letras">
+        <option value="90">90%</option><option value="100">100%</option>
+        <option value="110">110%</option><option value="120">120%</option>
+        <option value="135">135%</option><option value="150">150%</option>
+      </select></label>
+    <label>Tema
+      <select id="cfg-tema">
+        <option value="escuro">Escuro</option><option value="claro">Claro</option>
+        <option value="daltonico">Daltônico</option>
+      </select></label>
+    <label>Tarifa de energia (R$/kWh)
+      <input type="number" id="cfg-tarifa" step="0.0001" min="0.01" max="99"></label>
+    <label>Host do ping
+      <input type="text" id="cfg-ping" maxlength="64"></label>
+    <label>Avisos de crítico (cartão pisca)
+      <input type="checkbox" id="cfg-avisos"></label>
+    <label>Som no aviso de crítico
+      <input type="checkbox" id="cfg-som"></label>
+    <label>Ver no celular (rede de casa)
+      <input type="checkbox" id="cfg-celular"></label>
+    <label>Senha do celular
+      <input type="password" id="cfg-senha" autocomplete="off" placeholder="gerada ao ligar"></label>
+    <label>Iniciar com o Windows
+      <input type="checkbox" id="cfg-iniciar" disabled></label>
+    <label>Atalho oficial
+      <input type="checkbox" id="cfg-atalho" disabled></label>
+    <p class="dica">Celular: só funciona na rede de casa, com senha. O QR leva só o
+      endereço, nunca a senha. Não abra a porta no roteador.
+      Iniciar com o Windows e o atalho oficial já estão ativos (troca
+      definitiva feita); as caixas acima só mostram o estado.</p>
+    <div id="qr-area">
+      <div id="qr-svg"></div>
+      <div>
+        <div>Aponte a câmera do celular (mesma Wi-Fi):</div>
+        <div class="url" id="qr-url"></div>
+        <div class="dica" id="qr-erro"></div>
+      </div>
+    </div>
+    <div class="botoes">
+      <button class="primario" id="cfg-salvar">Salvar</button>
+      <button id="cfg-fechar">Fechar sem salvar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const invoke = window.__TAURI__.core.invoke;
+let cpuMin = null, cpuMax = null;
+// Historico de 5 minutos: 300 amostras de 1s (grafico continua pequeno).
+const HIST_MAX = 300;
+const hist = {gpu: [], cpu: [], ram: []};
+function pushHist(key, v) {
+  if (v == null) return;
+  hist[key].push(v);
+  if (hist[key].length > HIST_MAX) hist[key].shift();
+  drawSpark(key + "-spark", hist[key]);
+}
+function drawSpark(id, data) {
+  const c = $(id); if (!c) return;
+  const r = c.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.max(10, r.width * dpr); c.height = Math.max(10, r.height * dpr);
+  const ctx = c.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const w = r.width, hgt = r.height;
+  ctx.strokeStyle = "rgba(139,150,171,.18)"; ctx.lineWidth = 1;
+  [0.25, 0.5, 0.75].forEach(f => { ctx.beginPath(); ctx.moveTo(0, hgt * f); ctx.lineTo(w, hgt * f); ctx.stroke(); });
+  if (data.length < 2) return;
+  const color = getComputedStyle(c.closest("section")).getPropertyValue("--accent").trim();
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = i / Math.max(1, data.length - 1) * w, y = hgt - 3 - (Math.min(100, v) / 100) * (hgt - 8);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+  ctx.lineTo(w, hgt); ctx.lineTo(0, hgt); ctx.closePath();
+  ctx.fillStyle = color + "22"; ctx.fill();
+}
+
+const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
+const gib = b => b == null ? null : b / 1073741824;
+// Mesmos limites do painel atual: aviso 70C, critico 85C.
+function tempClass(el, t) {
+  el.classList.remove("temp-ok", "temp-warn", "temp-crit");
+  el.classList.add(t == null ? "temp-ok" : t >= 85 ? "temp-crit" : t >= 70 ? "temp-warn" : "temp-ok");
+}
+function setBar(id, pct, label) {
+  const bar = $(id);
+  bar.querySelector("i").style.width = (pct == null ? 0 : Math.min(100, Math.max(0, pct))) + "%";
+  bar.querySelector("b").textContent = label;
+  bar.classList.toggle("crit", pct != null && pct >= 92);
+}
+function rate(bps) {
+  if (bps == null) return "--";
+  const mb = bps * 8 / 1e6;
+  return num(mb, mb < 10 ? 2 : 1) + " Mb/s";
+}
+function uptimeFmt(s) {
+  if (s == null) return "--";
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + "d " : "") + h + "h " + String(m).padStart(2, "0") + "min";
+}
+function clockTick() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("pt-BR");
+  const d = now.toLocaleDateString("pt-BR", {weekday: "long", day: "numeric", month: "long"});
+  $("date").textContent = d.charAt(0).toUpperCase() + d.slice(1);
+}
+setInterval(clockTick, 250); clockTick();
+
+// ---- Configuracao (config.json ao lado do exe, via comandos Rust) ----
+let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 0.90,
+           avisos: true, som_aviso: true, celular_ligado: false,
+           celular_porta: 8080, celular_senha: "", ping_host: "8.8.8.8",
+           iniciar_com_windows: false, atalho_oficial: false};
+function aplicarCfg() {
+  document.documentElement.dataset.tema = cfg.tema;
+  document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
+}
+async function carregarCfg() {
+  try { cfg = Object.assign(cfg, JSON.parse(await invoke("get_config"))); } catch (e) {}
+  aplicarCfg();
+}
+function preencherCfg() {
+  $("cfg-letras").value = String(cfg.tamanho_letras_percent);
+  $("cfg-tema").value = cfg.tema;
+  $("cfg-tarifa").value = cfg.tarifa_kwh;
+  $("cfg-ping").value = cfg.ping_host;
+  $("cfg-avisos").checked = !!cfg.avisos;
+  $("cfg-som").checked = !!cfg.som_aviso;
+  $("cfg-celular").checked = !!cfg.celular_ligado;
+  $("cfg-senha").value = cfg.celular_senha || "";
+  $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
+  $("cfg-atalho").checked = !!cfg.atalho_oficial;
+}
+async function mostrarQr() {
+  try {
+    const st = JSON.parse(await invoke("phone_status"));
+    if (st.ligado && st.url) {
+      $("qr-area").style.display = "flex";
+      $("qr-url").textContent = st.url;
+      $("qr-erro").textContent = "Depois de abrir, digite a senha do celular.";
+      $("qr-svg").innerHTML = await invoke("phone_qr");
+    } else if (st.erro) {
+      $("qr-area").style.display = "flex";
+      $("qr-url").textContent = "";
+      $("qr-svg").innerHTML = "";
+      $("qr-erro").textContent = "Servidor do celular não ligou: " + st.erro;
+    } else {
+      $("qr-area").style.display = "none";
+    }
+  } catch (e) { $("qr-area").style.display = "none"; }
+}
+async function abrirCfg() {
+  await carregarCfg();
+  preencherCfg();
+  $("config").classList.add("aberto");
+  mostrarQr();
+}
+function fecharCfg() { $("config").classList.remove("aberto"); }
+async function salvarCfg() {
+  cfg = Object.assign({}, cfg, {
+    tamanho_letras_percent: parseInt($("cfg-letras").value, 10),
+    tema: $("cfg-tema").value,
+    tarifa_kwh: parseFloat($("cfg-tarifa").value) || cfg.tarifa_kwh,
+    ping_host: $("cfg-ping").value.trim() || "8.8.8.8",
+    avisos: $("cfg-avisos").checked,
+    som_aviso: $("cfg-som").checked,
+    celular_ligado: $("cfg-celular").checked,
+    celular_senha: $("cfg-senha").value,
+  });
+  try {
+    await invoke("save_config", {text: JSON.stringify(cfg)});
+    await carregarCfg();      // relê do arquivo (prova a persistência)
+    preencherCfg();            // mostra a senha gerada, se foi o caso
+    aplicarCfg();
+    await mostrarQr();
+    if (!cfg.celular_ligado) fecharCfg();
+  } catch (e) {
+    $("qr-area").style.display = "flex";
+    $("qr-erro").textContent = "Erro ao salvar: " + e;
+  }
+}
+$("btn-config").addEventListener("click", abrirCfg);
+$("cfg-fechar").addEventListener("click", fecharCfg);
+$("cfg-salvar").addEventListener("click", salvarCfg);
+carregarCfg();
+
+// ---- Avisos de critico: cartao pisca + som opcional (1x por entrada,
+// com pausa de 60s por cartao para nao apitar sem parar) ----
+const criticoDesde = {};
+let audioCtx = null;
+function beep() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 880; o.type = "sine";
+    g.gain.setValueAtTime(0.12, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.45);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.5);
+  } catch (e) {}
+}
+function avisoCritico(cardId, temp) {
+  const critico = cfg.avisos && temp != null && temp >= 85;
+  $(cardId).classList.toggle("critico", !!critico);
+  const agora = Date.now();
+  if (critico && cfg.som_aviso && agora - (criticoDesde[cardId] || 0) > 60000) {
+    criticoDesde[cardId] = agora;
+    beep();
+  }
+  if (!critico) criticoDesde[cardId] = 0;
+}
+
+function render(s) {
+  const g = s.gpu;
+  $("gpu-name").textContent = g ? g.name.replace(/^AMD Radeon /, "AMD ") : "GPU";
+  $("gpu-temp").textContent = g && g.temperature_c != null ? num(g.temperature_c) + "°C" : "--°C";
+  tempClass($("gpu-temp"), g ? g.temperature_c : null);
+  avisoCritico("card-gpu", g ? g.temperature_c : null);
+  $("gpu-load").textContent = g && g.usage_percent != null ? num(g.usage_percent) + "%" : "--%";
+  setBar("gpu-bar", g ? g.usage_percent : null,
+         g && g.usage_percent != null ? num(g.usage_percent) + "%" : "--%");
+  const vu = g ? gib(g.vram_used_bytes) : null, vt = g ? gib(g.vram_total_bytes) : null;
+  const vp = vu != null && vt ? vu / vt * 100 : null;
+  setBar("vram-bar", vp, vu == null ? "--" :
+         num(vu, 2) + " / " + num(vt, 1) + " GB" + (vp != null ? " · " + num(vp) + "%" : ""));
+  $("gpu-hot").innerHTML = g ? num(g.hotspot_c) + "°C <small>/</small> " + num(g.memory_temperature_c) + "°C" : "--";
+  $("gpu-fan").innerHTML = g && g.fan_rpm != null
+    ? num(g.fan_rpm) + " RPM" + (g.fan_percent != null ? " <small>(" + num(g.fan_percent) + "%)</small>" : "") : "--";
+  $("gpu-power").textContent = g && g.power_w != null ? num(g.power_w) + " W" : "--";
+  $("gpu-clocks").innerHTML = g && g.gfx_clock_mhz != null
+    ? num(g.gfx_clock_mhz / 1000, 2) + " GHz <small>· mem " + num(g.memory_clock_mhz) + " MHz</small>" : "--";
+  if (g && g.usage_percent_afterburner != null && g.usage_percent != null) {
+    $("gpu-note").innerHTML = "Carga da GPU: <b>" + num(g.usage_percent) + "%</b> pelo driver AMD (ADL) · <b>" +
+      num(g.usage_percent_afterburner) + "%</b> pelo Afterburner. Medem de formas diferentes; temperatura, potência e ventoinha batem.";
+  } else {
+    $("gpu-note").textContent = "Fonte: driver AMD (ADL), sem depender do Afterburner.";
+  }
+
+  $("cpu-name").textContent = (s.cpu_name || "CPU").replace(/\s+\d+-Core Processor/i, "").replace(/\s+Processor/i, "");
+  $("cpu-temp").textContent = s.cpu_temperature_c != null ? num(s.cpu_temperature_c) + "°C" : "--°C";
+  tempClass($("cpu-temp"), s.cpu_temperature_c);
+  avisoCritico("card-cpu", s.cpu_temperature_c);
+  if (s.cpu_temperature_c != null) {
+    cpuMin = cpuMin == null ? s.cpu_temperature_c : Math.min(cpuMin, s.cpu_temperature_c);
+    cpuMax = cpuMax == null ? s.cpu_temperature_c : Math.max(cpuMax, s.cpu_temperature_c);
+    $("cpu-minmax").textContent = num(cpuMin) + "° / " + num(cpuMax) + "°";
+  }
+  $("cpu-load").textContent = num(s.cpu_percent) + "%";
+  setBar("cpu-bar", s.cpu_percent, num(s.cpu_percent) + "%");
+  $("cpu-power").textContent = s.cpu_power_w != null ? num(s.cpu_power_w) + " W" : "--";
+  $("cpu-cores").textContent = s.cpu_cores ? s.cpu_cores + " threads" : "--";
+  $("cpu-source").textContent = s.cpu_sensor_source === "msi-afterburner" ? "MSI Afterburner"
+    : s.cpu_sensor_source === "hwinfo" ? "HWiNFO" : s.cpu_sensor_source || "--";
+  $("cpu-note").style.display = s.cpu_temperature_c == null ? "" : "none";
+
+  $("ram-pct").textContent = num(s.ram_used_percent) + "%";
+  $("ram-pct").style.color = s.ram_used_percent >= 92 ? "var(--crit)" : "var(--warn)";
+  setBar("ram-bar", s.ram_used_percent, num(s.ram_used_percent) + "%");
+  $("ram-used").textContent = num(s.ram_used_gib, 1) + " GB";
+  $("ram-free").textContent = num(s.ram_total_gib - s.ram_used_gib, 1) + " GB";
+  $("ram-total").textContent = num(s.ram_total_gib, 1) + " GB";
+  // Consumo somado + custo com a tarifa da config (soma parcial).
+  $("power-total").textContent = s.power_total_w != null ? num(s.power_total_w) + " W" : "--";
+  $("power-cost").innerHTML = s.power_total_w != null
+    ? "R$ " + num(s.power_total_w / 1000 * cfg.tarifa_kwh, 2) + "/h <small>· tarifa " + num(cfg.tarifa_kwh, 4) + "</small>"
+    : "--";
+
+  // FPS via RTSS em destaque; sem jogo, "--" honesto.
+  const f = s.fps || {};
+  $("fps-now").textContent = f.fps != null ? num(f.fps) : "--";
+  $("fps-sub").innerHTML = "MÉDIA " + num(f.average) + " · 1% LOW " + num(f.one_percent_low) +
+    " <small>· " + (f.game_name ? f.game_name.replace(/\.exe$/i, "") :
+      (f.rtss_running ? "sem jogo" : "RTSS fechado")) + "</small>";
+
+  const n = s.network;
+  $("net-down").textContent = n ? rate(n.down_bytes_per_sec) : "--";
+  $("net-up").textContent = n ? rate(n.up_bytes_per_sec) : "--";
+  $("net-iface").textContent = n ? n.interface : "--";
+  $("ping").textContent = s.ping_ms != null ? num(s.ping_ms) + " ms" : "-- ms";
+  $("uptime").textContent = uptimeFmt(s.uptime_seconds);
+
+  $("disks").innerHTML = (s.disks || []).map(d => {
+    const free = gib(d.free_bytes), total = gib(d.total_bytes);
+    return '<div class="disk"><div class="row"><span class="k">Disco ' + d.mount.replace("\\", "") +
+      (d.temperature_c != null ? " · " + num(d.temperature_c) + "°C" : " · --°C") +
+      '</span><span class="v">' + num(free, free < 100 ? 1 : 0) + ' GB livres <small>/ ' + num(total, 0) + ' GB</small></span></div>' +
+      '<div class="bar' + (d.used_percent >= 92 ? " crit" : "") + '"><i style="width:' + d.used_percent + '%"></i></div></div>';
+  }).join("");
+
+  const r = s.recordes;
+  $("recordes").innerHTML = r
+    ? "Recordes: GPU <b>" + num(r.maior_temp_gpu_c) + "°C</b> · CPU <b>" + num(r.maior_temp_cpu_c) +
+      "°C</b> · FPS <b>" + num(r.maior_fps) + "</b>"
+    : "Recordes: --";
+
+  pushHist("gpu", g ? g.usage_percent : null);
+  pushHist("cpu", s.cpu_percent);
+  pushHist("ram", s.ram_used_percent);
+  const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
+    x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
+  $("foot-note").textContent = notes.length ? notes[0] : "";
+  $("foot-left").textContent = "Sensor Panel · Rust · " + new Date().toLocaleTimeString("pt-BR");
+}
+
+document.addEventListener("keydown", e => {
+  const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if (e.key === "Escape" && $("config").classList.contains("aberto")) {
+    fecharCfg();
+  } else if (!digitando && (e.key === "Escape" || e.key === "F11")) {
+    e.preventDefault();
+    invoke("toggle_fullscreen");
+  } else if (!digitando && (e.key === "c" || e.key === "C")) {
+    abrirCfg();
+  }
+});
+$("btn-fs").addEventListener("click", () => invoke("toggle_fullscreen"));
+$("btn-close").addEventListener("click", () => invoke("close_app"));
+
+let busy = false;
+async function tick() {
+  if (busy) return;
+  busy = true;
+  try {
+    render(JSON.parse(await invoke("get_snapshot")));
+  } catch (e) {
+    $("foot-note").textContent = "erro ao ler sensores: " + e;
+  } finally {
+    busy = false;
+  }
+}
+setTimeout(tick, 400);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

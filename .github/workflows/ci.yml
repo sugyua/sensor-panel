@@ -12,13 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Pester e PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          Set-PSRepository PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck
-          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+      - name: Testes do nucleo
+        run: cargo test
 
-      - name: Rodar testes
-        shell: pwsh
-        run: .\Testar.ps1
+      - name: Testes da interface
+        run: cargo test --features ui --bin sensor-panel-ui
