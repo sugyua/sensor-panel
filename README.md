@@ -1,13 +1,14 @@
 # Sensor Panel
 
-Painel de sensores para Windows feito para uma telinha secundária de
-**1280×400** (aqueles monitores ultrawide pequenos de mesa). Abre em
-**tela cheia sem moldura** nesse monitor, atualiza a cada 1 segundo e
-mostra, em quatro colunas:
+Painel de sensores para Windows feito para uma telinha secundária
+(ex.: aqueles monitores ultrawide pequenos de **1280×400** de mesa).
+Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
+1 segundo e mostra, em quatro colunas:
 
 - **GPU** — temperatura, carga, VRAM, hotspot, ventoinha, potência e clocks
 - **CPU** — temperatura, carga, potência e núcleos
-- **Memória** — uso, consumo somado CPU+GPU em W e custo estimado em R$/h
+- **Memória** — uso, consumo somado CPU+GPU em W, custo em R$/h e a
+  conta de luz acumulada (hoje/semana/mês)
 - **Desempenho** — relógio, FPS (média e 1% low), rede, ping, discos e recordes
 
 ![Sensor Panel em tela cheia na telinha 1280×400](docs/sensor-panel.png)
@@ -15,30 +16,55 @@ mostra, em quatro colunas:
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.1.0
+
+- **Atualização automática** — checa a release nova no GitHub ao abrir
+  e 1x/dia e avisa no rodapé/configurações. Baixar e aplicar é clique
+  seu: o zip vem do GitHub oficial do projeto, o **sha256 é conferido**
+  antes da troca e a versão anterior fica guardada em
+  `atualizacao/backup-<versão>` para voltar atrás.
+- **Conta de luz do mês** — acumula o consumo CPU+GPU por dia
+  (`consumo.json`) e mostra hoje/semana/mês em R$ e kWh. Começa a
+  contar da instalação, só com o painel aberto; é soma parcial
+  CPU+GPU, não é a tomada.
+- **Modo jogo** — com jogo capturado pelo RTSS, a tela muda sozinha
+  para FPS e temperaturas gigantes; fechou o jogo, volta ao normal.
+  Dá para desligar nas configurações; a tecla **G** mostra a prévia.
+- **Qualquer telinha** — o layout se adapta a outras resoluções
+  (1920×480, 1024×600, 800×480) e a telinha em pé (400×1280).
+- **Alerta no celular** — temperatura crítica ou disco quase cheio
+  avisa no telefone via [ntfy](https://ntfy.sh), sem conta e sem
+  custo. Desligado por padrão; ao ligar nas configurações aparece um
+  QR para assinar no app ntfy. O aviso sai pela internet para o
+  ntfy.sh e o tópico é aleatório, guardado só no seu `config.json`.
+
 ## Como usar
 
 Baixe o zip da [release mais recente](../../releases/latest), extraia
 numa pasta qualquer e abra `sensor-panel-ui.exe`.
 
 - Ele procura um monitor 1280×400 e abre em tela cheia nele; sem essa
-  telinha, abre em janela comum.
-- **Esc** ou **F11** alterna tela cheia/janela.
+  telinha, abre em janela comum e o layout se adapta ao tamanho.
+- **Esc** ou **F11** alterna tela cheia/janela. **Tecla G** mostra a
+  prévia do modo jogo.
 - Ele **não aparece na barra de tarefas**: fica com ícone na bandeja
   do sistema (perto do relógio, possivelmente nos ícones ocultos).
   Clique no ícone mostra/oculta o painel; o menu do ícone tem
-  **Configurações** e **Sair**. Fechar a janela (✕) só oculta para
-  a bandeja.
+  **Configurações**, **Verificar atualização** e **Sair**. Fechar a
+  janela (✕) só oculta para a bandeja.
 - **Tecla C** (ou a engrenagem no canto, ao passar o mouse) abre as
   configurações: tamanho das letras (90–150%), tema
   escuro/claro/daltônico, tarifa de energia, avisos de temperatura
-  crítica, ping e a visualização pelo celular.
+  crítica, ping, modo jogo, atualização, conta de luz, alerta no
+  celular e a visualização pelo celular.
 - **Celular:** nas configurações dá para ligar um servidor só da rede
   de casa, com senha, e abrir pelo QR code da tela (o QR leva só o
   endereço, nunca a senha). Desligado por padrão; na primeira vez o
   Firewall do Windows pede permissão — permita só em redes privadas e
   não abra a porta no roteador.
-- Configurações e recordes ficam em arquivos JSON ao lado do exe
-  (`config.json`, `recordes-rust.json`, `window-state.json`).
+- Configurações, recordes e consumo ficam em arquivos JSON ao lado do
+  exe (`config.json`, `recordes-rust.json`, `consumo.json`,
+  `window-state.json`).
 
 ## Requisitos e fontes dos sensores
 
@@ -78,11 +104,13 @@ cargo test --features ui --bin sensor-panel-ui
 
 O núcleo também roda sozinho no terminal:
 `sensor-core.exe --once` imprime uma leitura em JSON e sai;
-`--watch` imprime uma por segundo.
+`--watch` imprime uma por segundo; `--atualizacao` checa a release
+nova no GitHub.
 
 ## Estrutura
 
-- `src/` — núcleo de sensores, interface e servidor do celular
+- `src/` — núcleo de sensores, interface, servidor do celular,
+  atualização, conta de luz e alerta
 - `ui-dist/index.html` — a tela (HTML/CSS/JS estático, sem bundler)
 - `legacy/` — a versão anterior em PowerShell (0.5.0), preservada
 

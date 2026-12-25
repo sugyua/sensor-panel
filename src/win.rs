@@ -56,6 +56,14 @@ mod stub {
     pub fn ping_ms(_host: &str) -> Option<u32> {
         None
     }
+    /// Fora do Windows: data UTC (so para testes/CLI).
+    pub fn local_date() -> (i64, u32, u32) {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        crate::energia::civil_from_days(secs.div_euclid(86_400))
+    }
 }
 
 #[cfg(not(windows))]
@@ -98,6 +106,7 @@ mod imp {
             overlapped: *mut c_void,
         ) -> i32;
         fn GetLastError() -> u32;
+        fn GetLocalTime(out: *mut u16);
     }
 
     extern "C" {
@@ -694,6 +703,15 @@ mod imp {
             return None;
         }
         Some(read_u32(&reply, 8))
+    }
+
+    /// Data local (ano, mes, dia) pelo relogio do Windows; a conta
+    /// de luz acumula por dia local, nao UTC.
+    pub fn local_date() -> (i64, u32, u32) {
+        // SYSTEMTIME: ano, mes, diaSemana, dia, hora, min, seg, ms.
+        let mut st = [0u16; 8];
+        unsafe { GetLocalTime(st.as_mut_ptr()) };
+        (st[0] as i64, st[1] as u32, st[3] as u32)
     }
 }
 

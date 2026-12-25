@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn servidor_exige_senha_e_serve_com_sessao() {
         let provider: SnapshotProvider = Arc::new(|| "{\"schema\":3}".to_string());
-        let server = PhoneServer::start("127.0.0.1", 0, "senha-exemplo".into(), 0.90, provider).unwrap();
+        let server = PhoneServer::start("127.0.0.1", 0, "senha-teste".into(), 0.90, provider).unwrap();
         let port = server.port;
         // Sem sessao: / mostra login, /api nega.
         let r = http(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
@@ -367,7 +367,7 @@ mod tests {
         );
         assert!(r.contains("401") && !r.contains("Set-Cookie: sessao=") || r.contains("401"), "{r}");
         // Senha certa: cookie de sessao e /api libera.
-        let body = "senha=senha-exemplo";
+        let body = "senha=senha-teste";
         let r = http(
             port,
             &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),

@@ -3,10 +3,15 @@
 //!   sensor-core --once            uma leitura em JSON e sai
 //!   sensor-core --watch           JSON a cada 1s (Ctrl+C para parar)
 //!   sensor-core --once --out arq  grava o JSON no arquivo (diagnostico)
+//!   sensor-core --atualizacao     checa a release nova no GitHub (JSON)
+//!   sensor-core --atualizacao-baixar <pasta>
+//!                                 baixa o zip da release e confere o
+//!                                 sha256 na pasta (nao instala nada)
 //! Sem argumento = --once.
 //! A leitura em si mora na biblioteca (collector.rs), reaproveitada
 //! pela interface Tauri da fase 2.
 
+use sensor_core::atualizacao;
 use sensor_core::collector::Collector;
 use sensor_core::snapshot_to_json;
 use std::io::Write;
@@ -23,6 +28,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = "--once";
     let mut out_path: Option<String> = None;
+    let mut baixar_para: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -35,8 +41,18 @@ fn main() {
                     std::process::exit(2);
                 }
             }
+            "--atualizacao" => mode = "--atualizacao",
+            "--atualizacao-baixar" => {
+                mode = "--atualizacao-baixar";
+                i += 1;
+                baixar_para = args.get(i).cloned();
+                if baixar_para.is_none() {
+                    eprintln!("--atualizacao-baixar precisa de uma pasta");
+                    std::process::exit(2);
+                }
+            }
             "--help" | "-h" => {
-                println!("sensor-core --once | --watch [--out arquivo]");
+                println!("sensor-core --once | --watch [--out arquivo] | --atualizacao | --atualizacao-baixar <pasta>");
                 return;
             }
             other => {
@@ -45,6 +61,35 @@ fn main() {
             }
         }
         i += 1;
+    }
+
+    // Diagnostico da atualizacao (item 1 da 1.1.0): mesmo caminho
+    // de codigo da interface, sem instalar nada.
+    if mode == "--atualizacao" || mode == "--atualizacao-baixar" {
+        match atualizacao::checar_ultima_release() {
+            Ok(info) => {
+                let tem = atualizacao::tem_atualizacao(atualizacao::VERSAO_ATUAL, &info.versao);
+                println!(
+                    "{{\"atual\":\"{}\",\"ultima_release\":\"{}\",\"tem_atualizacao\":{}}}",
+                    atualizacao::VERSAO_ATUAL, info.versao, tem
+                );
+                if mode == "--atualizacao-baixar" {
+                    let pasta = std::path::PathBuf::from(baixar_para.unwrap());
+                    match atualizacao::baixar_e_conferir(&info, &pasta) {
+                        Ok(zip) => println!("baixado e sha256 conferido: {}", zip.display()),
+                        Err(e) => {
+                            eprintln!("download/conferencia falhou: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("checagem de atualizacao falhou: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
 
     let t = Instant::now();

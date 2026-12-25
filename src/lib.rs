@@ -5,7 +5,10 @@
 //! Regra: sem fonte de sensor = null no JSON + nota explicando, nunca
 //! numero inventado.
 
+pub mod alerta;
+pub mod atualizacao;
 pub mod collector;
+pub mod energia;
 pub mod phone;
 pub mod win;
 
@@ -526,6 +529,15 @@ pub struct Config {
     /// Fase 4 (troca definitiva): apenas preparados, NAO ativados.
     pub iniciar_com_windows: bool,
     pub atalho_oficial: bool,
+    /// 1.1.0 item 3: layout gigante de FPS/temperaturas com jogo.
+    pub modo_jogo: bool,
+    /// 1.1.0 item 1: checar release nova ao abrir e 1x/dia
+    /// (baixar/aplicar continua sendo acao dele).
+    pub atualizacao_automatica: bool,
+    /// 1.1.0 item 9: alerta no celular via ntfy (desligado padrao).
+    pub alerta_celular_ligado: bool,
+    /// Topico ntfy gerado no PC dele; segredo local, nunca no repo.
+    pub alerta_topico: String,
 }
 
 impl Default for Config {
@@ -542,6 +554,10 @@ impl Default for Config {
             ping_host: "8.8.8.8".into(),
             iniciar_com_windows: false,
             atalho_oficial: false,
+            modo_jogo: true,
+            atualizacao_automatica: true,
+            alerta_celular_ligado: false,
+            alerta_topico: String::new(),
         }
     }
 }
@@ -618,12 +634,19 @@ pub fn parse_config(text: &str) -> Config {
             .unwrap_or(d.ping_host),
         iniciar_com_windows: cfg_bool(text, "iniciar_com_windows").unwrap_or(false),
         atalho_oficial: cfg_bool(text, "atalho_oficial").unwrap_or(false),
+        modo_jogo: cfg_bool(text, "modo_jogo").unwrap_or(d.modo_jogo),
+        atualizacao_automatica: cfg_bool(text, "atualizacao_automatica")
+            .unwrap_or(d.atualizacao_automatica),
+        alerta_celular_ligado: cfg_bool(text, "alerta_celular_ligado").unwrap_or(false),
+        alerta_topico: cfg_str(text, "alerta_topico")
+            .filter(|t| t.len() <= 128 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or_default(),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\"\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -635,6 +658,10 @@ pub fn format_config(c: &Config) -> String {
         json_escape(&c.ping_host),
         c.iniciar_com_windows,
         c.atalho_oficial,
+        c.modo_jogo,
+        c.atualizacao_automatica,
+        c.alerta_celular_ligado,
+        json_escape(&c.alerta_topico),
     )
 }
 
@@ -923,9 +950,13 @@ mod tests {
             ping_host: "8.8.8.8".into(),
             iniciar_com_windows: false,
             atalho_oficial: false,
+            modo_jogo: false,
+            atualizacao_automatica: false,
+            alerta_celular_ligado: true,
+            alerta_topico: "sensor-panel-abc123".into(),
         };
         assert_eq!(parse_config(&format_config(&c)), c);
-        // Lixo/ausente = padroes (celular desligado, tarifa 0,90).
+        // Lixo/ausente = padroes (celular desligado, tarifa padrao).
         let d = parse_config("nada a ver");
         assert_eq!(d, Config::default());
         assert!(!d.celular_ligado && d.tarifa_kwh == 0.90);

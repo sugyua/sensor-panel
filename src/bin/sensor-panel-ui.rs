@@ -1,20 +1,26 @@
 //! Sensor Panel — interface Tauri (Rust).
 //! Nucleo de sensores embutido (biblioteca sensor_core), sem processo
 //! PowerShell. Frontend estatico em ui-dist/.
-//! Arquivos ao lado do exe (pasta do piloto, gravavel):
+//! Arquivos ao lado do exe (pasta do painel, gravavel):
 //!   window-state.json  monitor/posicao/tela cheia
 //!   config.json        letras, tema, tarifa, avisos, celular...
-//!   recordes-rust.json maximos persistentes (proprio, nao mexe nos
-//!                      recordes do painel atual)
+//!   recordes-rust.json maximos persistentes
+//!   consumo.json       conta de luz acumulada por dia (1.1.0)
+//!   atualizacao/       preparo/backup da atualizacao (1.1.0)
 //! Servidor do celular: desligado por padrao, so rede local, com
 //! senha; o QR leva so a URL.
-//! 1.0.1: fora da barra de tarefas, com icone na bandeja do sistema
-//! (clique mostra/oculta; menu com Configuracoes e Sair). Fechar a
-//! janela oculta para a bandeja; sair de verdade e pelo menu.
+//! 1.0.1: fora da barra de tarefas, icone na bandeja do sistema.
+//! 1.1.0: atualizacao automatica (avisa; baixar/aplicar e acao dele,
+//! com sha256 conferido e backup), conta de luz hoje/semana/mes,
+//! modo jogo na tela, qualquer telinha (responsivo) e alerta no
+//! celular via ntfy (desligado por padrao).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use sensor_core::alerta::{self, AlertState};
+use sensor_core::atualizacao::{self, ReleaseInfo};
 use sensor_core::collector::Collector;
+use sensor_core::energia::EnergyLog;
 use sensor_core::phone::{lan_ip, PhoneServer, SnapshotProvider};
 use sensor_core::{format_config, json_escape, parse_config, snapshot_to_json, Config, Records};
 use std::path::PathBuf;
@@ -28,14 +34,49 @@ enum Pedido {
     PingHost(String),
 }
 
+/// Estado da atualizacao (item 1): checagem em segundo plano,
+/// download/aplicacao so com acao dele nas configuracoes.
+#[derive(Debug, Clone, Default)]
+struct UpdateState {
+    verificando: bool,
+    disponivel: Option<ReleaseInfo>,
+    erro: Option<String>,
+    progresso: Option<String>,
+    checado_em_unix: u64,
+}
+
+impl UpdateState {
+    fn to_json(&self) -> String {
+        let disp = match &self.disponivel {
+            Some(r) => format!("\"{}\"", json_escape(&r.versao)),
+            None => "null".into(),
+        };
+        let erro = match &self.erro {
+            Some(e) => format!("\"{}\"", json_escape(e)),
+            None => "null".into(),
+        };
+        let prog = match &self.progresso {
+            Some(p) => format!("\"{}\"", json_escape(p)),
+            None => "null".into(),
+        };
+        format!(
+            "{{\"atual\":\"{}\",\"verificando\":{},\"disponivel\":{},\"erro\":{},\"progresso\":{},\"checado_em_unix\":{}}}",
+            atualizacao::VERSAO_ATUAL, self.verificando, disp, erro, prog, self.checado_em_unix
+        )
+    }
+}
+
 /// O coletor vive numa thread dedicada (o contexto ADL nao e Send e
 /// nao deve trocar de thread); o comando pede a leitura por canal.
+/// A mesma thread acumula a conta de luz e avalia alertas a cada
+/// ~5s, mesmo com a janela oculta na bandeja.
 struct AppState {
     pedidos: Mutex<std::sync::mpsc::Sender<Pedido>>,
-    config: Mutex<Config>,
+    config: Arc<Mutex<Config>>,
     phone: Mutex<Option<PhoneServer>>,
     phone_url: Mutex<Option<String>>,
     phone_erro: Mutex<Option<String>>,
+    update: Arc<Mutex<UpdateState>>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -59,6 +100,13 @@ fn save_config_file(c: &Config) {
     let _ = std::fs::write(config_path(), format_config(c));
 }
 
+fn agora_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn pedir_snapshot(tx: &std::sync::mpsc::Sender<Pedido>) -> String {
     let (resposta_tx, resposta_rx) = std::sync::mpsc::channel();
     if tx.send(Pedido::Snapshot(resposta_tx)).is_err() {
@@ -69,7 +117,7 @@ fn pedir_snapshot(tx: &std::sync::mpsc::Sender<Pedido>) -> String {
         .unwrap_or_else(|_| "{\"schema\":3,\"notes\":[\"coletor parou\"]}".into())
 }
 
-/// Uma leitura completa em JSON (schema 3 + recordes), igual ao CLI.
+/// Uma leitura completa em JSON (schema 3 + recordes + energia).
 #[tauri::command]
 fn get_snapshot(state: tauri::State<'_, AppState>) -> String {
     pedir_snapshot(&state.pedidos.lock().unwrap())
@@ -159,10 +207,14 @@ fn gerar_senha() -> String {
 }
 
 /// Salva a config vinda da tela, aplica ping/celular e devolve o
-/// estado do servidor do celular em JSON.
+/// estado do servidor do celular em JSON. Alerta ligado sem topico
+/// = gera o topico aleatorio aqui (so fica no config.json dele).
 #[tauri::command]
 fn save_config(state: tauri::State<'_, AppState>, text: String) -> String {
-    let novo = parse_config(&text);
+    let mut novo = parse_config(&text);
+    if novo.alerta_celular_ligado && novo.alerta_topico.is_empty() {
+        novo.alerta_topico = alerta::gerar_topico();
+    }
     let ping_mudou = {
         let mut atual = state.config.lock().unwrap();
         let mudou = atual.ping_host != novo.ping_host;
@@ -188,22 +240,263 @@ fn save_config(state: tauri::State<'_, AppState>, text: String) -> String {
     phone_status_json(&state)
 }
 
+fn qr_svg(texto: &str) -> String {
+    match qrcode::QrCode::new(texto.as_bytes()) {
+        Ok(code) => code
+            .render::<qrcode::render::svg::Color>()
+            .min_dimensions(220, 220)
+            .dark_color(qrcode::render::svg::Color("#0d1017"))
+            .light_color(qrcode::render::svg::Color("#ffffff"))
+            .build(),
+        Err(_) => String::new(),
+    }
+}
+
 /// QR code (SVG) da URL do celular. So a URL, nunca a senha.
 #[tauri::command]
 fn phone_qr(state: tauri::State<'_, AppState>) -> String {
-    let url = state.phone_url.lock().unwrap().clone();
-    match url {
-        Some(url) => match qrcode::QrCode::new(url.as_bytes()) {
-            Ok(code) => code
-                .render::<qrcode::render::svg::Color>()
-                .min_dimensions(220, 220)
-                .dark_color(qrcode::render::svg::Color("#0d1017"))
-                .light_color(qrcode::render::svg::Color("#ffffff"))
-                .build(),
-            Err(_) => String::new(),
-        },
+    match state.phone_url.lock().unwrap().clone() {
+        Some(url) => qr_svg(&url),
         None => String::new(),
     }
+}
+
+/// QR de assinatura do alerta no celular (ntfy). So com o recurso
+/// ligado; o topico e segredo local e nao sai da tela dele.
+#[tauri::command]
+fn alerta_qr(state: tauri::State<'_, AppState>) -> String {
+    let config = state.config.lock().unwrap();
+    if config.alerta_celular_ligado && !config.alerta_topico.is_empty() {
+        qr_svg(&alerta::url_assinatura(&config.alerta_topico))
+    } else {
+        String::new()
+    }
+}
+
+/// Botao "enviar teste" das configuracoes: so funciona com o alerta
+/// ligado (ele assina o QR antes; o teste vai para o topico dele).
+#[tauri::command]
+fn alerta_teste(state: tauri::State<'_, AppState>) -> String {
+    let (ligado, topico) = {
+        let config = state.config.lock().unwrap();
+        (config.alerta_celular_ligado, config.alerta_topico.clone())
+    };
+    if !ligado || topico.is_empty() {
+        return "Ligue o alerta e salve antes de testar.".into();
+    }
+    let teste = alerta::Alerta {
+        chave: "teste".into(),
+        titulo: "Sensor Panel: teste".into(),
+        mensagem: "Alerta de teste do Sensor Panel. Se chegou, está tudo certo.".into(),
+    };
+    match alerta::enviar(&topico, &teste) {
+        Ok(()) => "Teste enviado. Confira a notificação no celular.".into(),
+        Err(e) => format!("Não enviou: {e}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Atualizacao (item 1)
+// ---------------------------------------------------------------------------
+
+fn checar_atualizacao(update: Arc<Mutex<UpdateState>>) {
+    {
+        let mut u = update.lock().unwrap();
+        if u.verificando {
+            return;
+        }
+        u.verificando = true;
+        u.erro = None;
+    }
+    std::thread::spawn(move || {
+        let resultado = atualizacao::checar_ultima_release();
+        let mut u = update.lock().unwrap();
+        u.verificando = false;
+        u.checado_em_unix = agora_unix();
+        match resultado {
+            Ok(info) => {
+                u.disponivel = if atualizacao::tem_atualizacao(atualizacao::VERSAO_ATUAL, &info.versao) {
+                    Some(info)
+                } else {
+                    None // nunca oferece downgrade nem a mesma versao
+                };
+            }
+            Err(e) => u.erro = Some(e),
+        }
+    });
+}
+
+#[tauri::command]
+fn update_status(state: tauri::State<'_, AppState>) -> String {
+    state.update.lock().unwrap().to_json()
+}
+
+#[tauri::command]
+fn update_check(state: tauri::State<'_, AppState>) -> String {
+    checar_atualizacao(state.update.clone());
+    state.update.lock().unwrap().to_json()
+}
+
+fn pasta_atualizacao() -> PathBuf {
+    exe_dir().join("atualizacao")
+}
+
+/// Baixa, confere sha256, extrai e prepara a troca. So roda com o
+/// clique dele em Atualizar. Ao final, reinicia o painel pelo
+/// caminho --aplicar-atualizacao (backup da versao atual guardado).
+#[tauri::command]
+fn update_apply(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> String {
+    let info = {
+        let mut u = state.update.lock().unwrap();
+        match u.disponivel.clone() {
+            Some(info) => {
+                u.progresso = Some(format!("Baixando a versão {}…", info.versao));
+                u.erro = None;
+                info
+            }
+            None => return u.to_json(),
+        }
+    };
+    let update = state.update.clone();
+    std::thread::spawn(move || {
+        let preparo = (|| -> Result<PathBuf, String> {
+            let pasta = pasta_atualizacao();
+            let zip = atualizacao::baixar_e_conferir(&info, &pasta)?;
+            {
+                let mut u = update.lock().unwrap();
+                u.progresso = Some("Download conferido (sha256). Preparando…".into());
+            }
+            let destino = pasta.join(format!("nova-{}", info.versao));
+            let _ = std::fs::remove_dir_all(&destino);
+            let exe_novo = atualizacao::extrair_zip(&zip, &destino)?;
+            // Marcador da troca pendente, lido no reinicio.
+            let marcador = format!(
+                "{{\"versao\":\"{}\",\"exe_novo\":\"{}\"}}\n",
+                json_escape(&info.versao),
+                json_escape(&exe_novo.to_string_lossy())
+            );
+            std::fs::write(pasta.join("pendente.json"), marcador)
+                .map_err(|e| format!("nao gravou o marcador da atualizacao: {e}"))?;
+            Ok(exe_novo)
+        })();
+        match preparo {
+            Ok(_) => {
+                {
+                    let mut u = update.lock().unwrap();
+                    u.progresso = Some("Pronto. Reiniciando o painel para aplicar…".into());
+                }
+                // Reinicia pelo caminho de troca; este processo sai e
+                // o novo (ainda codigo atual) troca os arquivos com
+                // backup e abre a versao nova.
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .arg("--aplicar-atualizacao")
+                        .spawn();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                app.exit(0);
+            }
+            Err(e) => {
+                let mut u = update.lock().unwrap();
+                u.progresso = None;
+                u.erro = Some(format!("Atualização não aplicada: {e}. A versão atual continua intacta."));
+            }
+        }
+    });
+    state.update.lock().unwrap().to_json()
+}
+
+/// Processo de troca (--aplicar-atualizacao): espera o painel sair,
+/// guarda backup da versao atual, copia a nova por cima e reabre.
+/// Qualquer falha restaura o backup e reabre a versao atual.
+/// Nunca volta para a interface: sempre encerra o processo.
+fn aplicar_atualizacao_e_reabrir() -> ! {
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let pasta = pasta_atualizacao();
+    let log_path = pasta.join("atualizacao.log");
+    let mut log = String::new();
+    let resultado = (|| -> Result<String, String> {
+        let marcador = std::fs::read_to_string(pasta.join("pendente.json"))
+            .map_err(|e| format!("sem marcador pendente: {e}"))?;
+        let exe_novo = extrair_campo(&marcador, "exe_novo")
+            .ok_or("marcador sem exe_novo")?;
+        let versao = extrair_campo(&marcador, "versao").unwrap_or_default();
+        let exe_atual = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+        let backup = pasta.join(format!("backup-{}", atualizacao::VERSAO_ATUAL));
+        std::fs::create_dir_all(&backup).map_err(|e| format!("backup: {e}"))?;
+        // Renomear o exe em execucao e permitido no Windows; o
+        // processo atual ja saiu (espera acima), entao e so troca.
+        let backup_exe = backup.join("sensor-panel-ui.exe");
+        let _ = std::fs::remove_file(&backup_exe);
+        std::fs::rename(&exe_atual, &backup_exe)
+            .map_err(|e| format!("nao guardou backup do exe atual: {e}"))?;
+        if let Err(e) = std::fs::copy(&exe_novo, &exe_atual) {
+            let _ = std::fs::rename(&backup_exe, &exe_atual); // volta atras
+            return Err(format!("nao copiou o exe novo ({e}); versao anterior restaurada"));
+        }
+        // sensor-core.exe acompanha, se veio no zip e existe aqui.
+        if let Some(pai_novo) = PathBuf::from(&exe_novo).parent().map(|p| p.to_path_buf()) {
+            let core_novo = pai_novo.join("sensor-core.exe");
+            let core_atual = exe_dir().join("sensor-core.exe");
+            if core_novo.exists() && core_atual.exists() {
+                let backup_core = backup.join("sensor-core.exe");
+                let _ = std::fs::remove_file(&backup_core);
+                if std::fs::rename(&core_atual, &backup_core).is_ok() {
+                    if std::fs::copy(&core_novo, &core_atual).is_err() {
+                        let _ = std::fs::rename(&backup_core, &core_atual);
+                    }
+                }
+            }
+            // LEIA-ME novo por cima, se veio.
+            let leia_novo = pai_novo.join("LEIA-ME.txt");
+            if leia_novo.exists() {
+                let _ = std::fs::copy(&leia_novo, exe_dir().join("LEIA-ME.txt"));
+            }
+        }
+        let _ = std::fs::remove_file(pasta.join("pendente.json"));
+        Ok(format!(
+            "atualizado de {} para {versao}; backup em {}",
+            atualizacao::VERSAO_ATUAL,
+            backup.display()
+        ))
+    })();
+    match &resultado {
+        Ok(msg) => log.push_str(&format!("{} OK {msg}\n", agora_unix())),
+        Err(e) => log.push_str(&format!("{} ERRO {e}\n", agora_unix())),
+    }
+    let _ = std::fs::create_dir_all(&pasta);
+    let _ = std::fs::write(&log_path, log);
+    // Reabre o painel (novo se deu certo, atual se falhou). A espera
+    // do --pos-atualizacao evita choque com a instancia unica.
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe)
+            .arg("--pos-atualizacao")
+            .spawn();
+    }
+    std::process::exit(0);
+}
+
+fn extrair_campo(texto: &str, campo: &str) -> Option<String> {
+    let pat = format!("\"{campo}\"");
+    let at = texto.find(&pat)? + pat.len();
+    let resto = texto[at..].trim_start_matches([':', ' ', '\t']);
+    let resto = resto.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = resto.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(outro) => out.push(outro),
+                None => return None,
+            },
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 /// Esc/F11 na tela: alterna tela cheia/janela (saida obvia p/ nao prender).
@@ -289,7 +582,7 @@ fn parse_state(text: &str) -> Option<WindowState> {
         y: num(text, "y")? as i32,
         maximized: text.contains("\"maximized\":true") || text.contains("\"maximized\": true"),
         // Estado antigo (so maximizado) migra para tela cheia: foi o
-        // pedido do usuario ("ainda aparece em modo janela").
+        // pedido do Marcio em 25/12 ("ainda aparece em modo janela").
         fullscreen: text.contains("\"fullscreen\":true")
             || text.contains("\"fullscreen\": true")
             || !text.contains("\"fullscreen\""),
@@ -351,12 +644,15 @@ fn montar_bandeja(app: &tauri::App) -> tauri::Result<()> {
         MenuItem::with_id(app, "mostrar-ocultar", "Mostrar/Ocultar painel", true, None::<&str>)?;
     let configuracoes =
         MenuItem::with_id(app, "configuracoes", "Configurações", true, None::<&str>)?;
+    let atualizacao_item =
+        MenuItem::with_id(app, "atualizacao", "Verificar atualização", true, None::<&str>)?;
     let sair = MenuItem::with_id(app, "sair", "Sair", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &mostrar_ocultar,
             &configuracoes,
+            &atualizacao_item,
             &PredefinedMenuItem::separator(app)?,
             &sair,
         ],
@@ -367,7 +663,7 @@ fn montar_bandeja(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "mostrar-ocultar" => alternar_painel(app),
-            "configuracoes" => {
+            "configuracoes" | "atualizacao" => {
                 if let Some(window) = app.get_webview_window("main") {
                     mostrar_painel(&window);
                     let _ = window.emit("abrir-config", ());
@@ -396,52 +692,151 @@ fn montar_bandeja(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--aplicar-atualizacao") {
+        aplicar_atualizacao_e_reabrir();
+    }
+    if args.iter().any(|a| a == "--pos-atualizacao") {
+        // Espera o processo de troca sair para nao chocar com a
+        // instancia unica do painel anterior.
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+    }
+
     let config = load_config();
     // Garante o config.json legivel na pasta desde a primeira abertura.
     if !config_path().exists() {
         save_config_file(&config);
     }
     let ping_host_inicial = config.ping_host.clone();
+    let config_compartilhada = Arc::new(Mutex::new(config));
 
     let (tx, rx) = std::sync::mpsc::channel::<Pedido>();
-    std::thread::spawn(move || {
-        let mut collector = Collector::new();
-        collector.set_ping_host(&ping_host_inicial);
-        collector.prime();
-        let records_path = exe_dir().join("recordes-rust.json");
-        let mut records = std::fs::read_to_string(&records_path)
-            .map(|t| Records::parse(&t))
-            .unwrap_or_default();
-        while let Ok(pedido) = rx.recv() {
-            match pedido {
-                Pedido::PingHost(host) => collector.set_ping_host(&host),
-                Pedido::Snapshot(resposta) => {
-                    let snapshot = collector.snapshot();
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    if records.update(&snapshot, now) {
-                        let _ = std::fs::write(
-                            &records_path,
-                            format!("{}\n", records.to_json()),
+    {
+        let config_coletor = config_compartilhada.clone();
+        std::thread::spawn(move || {
+            let mut collector = Collector::new();
+            collector.set_ping_host(&ping_host_inicial);
+            collector.prime();
+            let records_path = exe_dir().join("recordes-rust.json");
+            let mut records = std::fs::read_to_string(&records_path)
+                .map(|t| Records::parse(&t))
+                .unwrap_or_default();
+            // Conta de luz (item 2) e alerta no celular (item 9).
+            let consumo_path = exe_dir().join("consumo.json");
+            let mut energia = std::fs::read_to_string(&consumo_path)
+                .map(|t| EnergyLog::parse(&t))
+                .unwrap_or_default();
+            let mut alertas = AlertState::default();
+            let mut ultima_amostra: Option<std::time::Instant> = None;
+            let mut ultimo_tick = std::time::Instant::now();
+            let mut ultimo_salvar_consumo = std::time::Instant::now();
+
+            // Processa uma leitura: recordes, energia e alertas.
+            // Devolve o JSON completo para a tela/celular.
+            let processar = |snapshot: &sensor_core::Snapshot,
+                                 records: &mut Records,
+                                 energia: &mut EnergyLog,
+                                 alertas: &mut AlertState,
+                                 ultima_amostra: &mut Option<std::time::Instant>|
+             -> String {
+                let now = agora_unix();
+                if records.update(snapshot, now) {
+                    let _ = std::fs::write(&records_path, format!("{}\n", records.to_json()));
+                }
+                let agora = std::time::Instant::now();
+                if let Some(anterior) = *ultima_amostra {
+                    let dt = agora.duration_since(anterior).as_secs_f64();
+                    energia.add_sample(
+                        snapshot.power_total_w,
+                        dt,
+                        sensor_core::win::local_date(),
+                        now,
+                    );
+                }
+                *ultima_amostra = Some(agora);
+                // Alerta no celular: so com o recurso ligado e topico
+                // gerado; envio em thread propria para nao travar o
+                // coletor se a internet estiver lenta.
+                let (ligado, topico) = {
+                    let c = config_coletor.lock().unwrap();
+                    (c.alerta_celular_ligado && !c.alerta_topico.is_empty(), c.alerta_topico.clone())
+                };
+                for alerta in alertas.avaliar(snapshot, ligado, now) {
+                    let topico = topico.clone();
+                    std::thread::spawn(move || {
+                        let _ = alerta::enviar(&topico, &alerta);
+                    });
+                }
+                let mut json = snapshot_to_json(snapshot);
+                json.pop(); // tira o } final e encaixa recordes + energia
+                json.push_str(&format!(
+                    ",\"recordes\":{},\"energia\":{}}}",
+                    records.to_json(),
+                    energia.summary_json(sensor_core::win::local_date())
+                ));
+                json
+            };
+
+            loop {
+                match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok(Pedido::PingHost(host)) => collector.set_ping_host(&host),
+                    Ok(Pedido::Snapshot(resposta)) => {
+                        let snapshot = collector.snapshot();
+                        let json = processar(
+                            &snapshot,
+                            &mut records,
+                            &mut energia,
+                            &mut alertas,
+                            &mut ultima_amostra,
                         );
+                        let _ = resposta.send(json);
                     }
-                    let mut json = snapshot_to_json(&snapshot);
-                    json.pop(); // tira o } final e encaixa os recordes
-                    json.push_str(&format!(",\"recordes\":{}}}", records.to_json()));
-                    let _ = resposta.send(json);
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        // Tick de fundo a cada ~5s: conta de luz e
+                        // alertas continuam com a janela oculta.
+                        if ultimo_tick.elapsed() >= std::time::Duration::from_secs(5) {
+                            ultimo_tick = std::time::Instant::now();
+                            let snapshot = collector.snapshot();
+                            let _ = processar(
+                                &snapshot,
+                                &mut records,
+                                &mut energia,
+                                &mut alertas,
+                                &mut ultima_amostra,
+                            );
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if ultimo_salvar_consumo.elapsed() >= std::time::Duration::from_secs(60) {
+                    ultimo_salvar_consumo = std::time::Instant::now();
+                    let _ = std::fs::write(&consumo_path, energia.to_json());
                 }
             }
-        }
-    });
+        });
+    }
+
+    let update = Arc::new(Mutex::new(UpdateState::default()));
+    // Checagem de atualizacao ao abrir e 1x/dia (se ligada na
+    // config). So avisa; baixar/aplicar e clique dele.
+    {
+        let update = update.clone();
+        let config = config_compartilhada.clone();
+        std::thread::spawn(move || loop {
+            if config.lock().unwrap().atualizacao_automatica {
+                checar_atualizacao(update.clone());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
+        });
+    }
 
     let state = AppState {
         pedidos: Mutex::new(tx),
-        config: Mutex::new(config),
+        config: config_compartilhada,
         phone: Mutex::new(None),
         phone_url: Mutex::new(None),
         phone_erro: Mutex::new(None),
+        update,
     };
     // Celular so sobe se a config dele ja estiver ligada (padrao: nao).
     sync_phone(&state);
@@ -459,6 +854,11 @@ fn main() {
             save_config,
             phone_status,
             phone_qr,
+            alerta_qr,
+            alerta_teste,
+            update_status,
+            update_check,
+            update_apply,
             toggle_fullscreen,
             close_app
         ])
@@ -561,5 +961,24 @@ mod tests {
         let s = gerar_senha();
         assert_eq!(s.len(), 8);
         assert!(s.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn marcador_atualizacao_le_campos() {
+        let m = "{\"versao\":\"1.1.0\",\"exe_novo\":\"C:\\\\pasta\\\\sensor-panel-ui.exe\"}";
+        assert_eq!(extrair_campo(m, "versao").as_deref(), Some("1.1.0"));
+        assert_eq!(
+            extrair_campo(m, "exe_novo").as_deref(),
+            Some("C:\\pasta\\sensor-panel-ui.exe")
+        );
+        assert_eq!(extrair_campo("lixo", "versao"), None);
+    }
+
+    #[test]
+    fn update_status_json_sem_disponivel() {
+        let u = UpdateState::default();
+        let j = u.to_json();
+        assert!(j.contains("\"disponivel\":null"), "{j}");
+        assert!(j.contains(&format!("\"atual\":\"{}\"", atualizacao::VERSAO_ATUAL)), "{j}");
     }
 }
