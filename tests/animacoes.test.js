@@ -29,6 +29,7 @@ const FT_TETOS = [20, 25, 33.3, 50, 66.7, 100, 133.3, 200];
 const escalaFrametime = extrai("escalaFrametime");
 const animacaoDeveRodar = extrai("animacaoDeveRodar");
 const fracaoRolagem = extrai("fracaoRolagem");
+const precisaReserva = extrai("precisaReserva");
 
 // Mediana (rotulo que nao pisca).
 ok(medianaValores([11, 12, 60]) === 12, "mediana ignora o pico isolado");
@@ -158,11 +159,17 @@ ok(ftReplay.atrasoMs >= 0 && ftReplay.atrasoMs <= 2100,
 ok(html.includes('id="cfg-animacoes"'), "checkbox Animações fluidas nas Configurações");
 ok(html.includes("animacoes_fluidas: true"), "padrao ligado na tela");
 ok(/animacoes_fluidas: true/.test(libRs), "padrao ligado no nucleo");
-ok(html.includes("requestAnimationFrame(animLoop)"), "motor via requestAnimationFrame");
+ok(html.includes("requestAnimationFrame"), "motor via requestAnimationFrame");
+// 1.5.1: rAF sem disparar (jogo em tela cheia) liga a reserva.
+ok(precisaReserva(null, 1000) === true, "rAF nunca disparou: reserva liga");
+ok(precisaReserva(1000, 1100) === false, "rAF fresco: sem reserva");
+ok(precisaReserva(1000, 1200) === true, "rAF parado >150ms: reserva liga");
+ok(html.includes("anim.reserva = setInterval"), "timer de reserva no motor");
+ok(html.includes("ftReplay.atrasoMs > 2500"), "teto no atraso do replay");
 ok(html.includes("prefers-reduced-motion"), "respeita movimento reduzido");
 ok(html.includes("referencias: [16.7, 33.3]"), "referencias 16,7/33,3ms no grafico");
 ok(html.includes("frame time (mediana)"), "rotulo honesto da mediana");
-ok(html.includes("Sensor Panel 1.5.0"), "versao 1.5.0 na tela");
+ok(html.includes("Sensor Panel 1.5.1"), "versao 1.5.1 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes de animacoes passaram");

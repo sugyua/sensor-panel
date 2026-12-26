@@ -16,6 +16,13 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.1 — correção da rolagem
+
+- Com jogo em tela cheia o WebView2 pode parar de disparar o
+  `requestAnimationFrame` e o gráfico congelava; um timer de
+  reserva (~30 fps) assume quando isso acontece e desliga
+  sozinho quando o rAF volta.
+
 ## Novidades da 1.5.0 — animações fluidas
 
 - **Gráfico de frame time estilo Afterburner**: últimos **10

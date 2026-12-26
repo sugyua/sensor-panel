@@ -640,7 +640,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.5.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.5.1 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -721,7 +721,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.5.0.</span>
+      <span id="update-status">Versão atual 1.5.1.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1173,6 +1173,14 @@ function fracaoRolagem(agoraMs, ultimoSnapshotMs) {
   if (ultimoSnapshotMs == null) return 0;
   return Math.min(1, Math.max(0, (agoraMs - ultimoSnapshotMs) / 1000));
 }
+// 1.5.1: no PC do Marcio o requestAnimationFrame nao disparava
+// com o jogo em tela cheia (janela do painel sem foco/ocluida
+// para o WebView2) e o grafico congelava. Se o rAF ficar mais
+// de 150ms sem disparar, um timer de reserva desenha a ~30fps;
+// quando o rAF volta, a reserva desliga sozinha.
+function precisaReserva(ultimoRafMs, agoraMs) {
+  return ultimoRafMs == null || (agoraMs - ultimoRafMs) > 150;
+}
 // Cache por grafico: tamanho e cor so sao relidos quando a janela
 // muda de tamanho ou o tema muda. Antes cada tick relia layout
 // (getBoundingClientRect + getComputedStyle) e realocava o bitmap
@@ -1328,6 +1336,10 @@ function alimentarReplay(f) {
     // O lote novo entra atras do ponto de revelacao: o atraso
     // cresce o tamanho do lote e a borda direita nao pula.
     ftReplay.atrasoMs += novos.reduce((a, b) => a + b, 0);
+    // Teto de seguranca: se a revelacao ficou parada (motor
+    // pausado), nao acumula atraso infinito nem congela o
+    // grafico num ponto velho; volta ao atraso normal de 1s.
+    if (ftReplay.atrasoMs > 2500) ftReplay.atrasoMs = FT_ATRASO_MS;
   }
   ftReplay.totalRecebido = f.frames_total;
   // Poda: guarda a janela + atraso + folga, nada alem disso.
@@ -1350,7 +1362,8 @@ function framesParaGrafico() {
   return ftReplay.frames.slice(inicio, fim);
 }
 const anim = {raf: 0, ultimoDesenho: 0, ultimoSecundario: 0,
-              ultimoRotulo: 0, teto: 20, calmoDesde: 0, marcasStutter: []};
+              ultimoRotulo: 0, teto: 20, calmoDesde: 0, marcasStutter: [],
+              ultimoRafEm: null, vigia: 0, reserva: 0};
 function movimentoReduzido() {
   try {
     return !!(window.matchMedia &&
@@ -1367,15 +1380,36 @@ function animacaoAtiva() {
     escurecimento: _dimAtual < 0 ? 0 : _dimAtual,
   });
 }
+function pedirRaf() {
+  if (anim.raf) return;
+  anim.raf = requestAnimationFrame(t => {
+    anim.ultimoRafEm = agoraMs();
+    animLoop(t, true);
+  });
+}
 function atualizarMotorAnimacao() {
   if (animacaoAtiva()) {
-    if (!anim.raf) {
-      anim.ultimoDesenho = 0;
-      anim.raf = requestAnimationFrame(animLoop);
+    if (!anim.raf && !anim.reserva) anim.ultimoDesenho = 0;
+    pedirRaf();
+    // Vigia do rAF (1.5.1): sem disparo por >150ms, liga o
+    // timer de reserva; rAF de volta, reserva desliga.
+    if (!anim.vigia) {
+      anim.vigia = setInterval(() => {
+        if (!animacaoAtiva()) { atualizarMotorAnimacao(); return; }
+        if (precisaReserva(anim.ultimoRafEm, agoraMs())) {
+          if (!anim.reserva) {
+            anim.reserva = setInterval(() => animLoop(agoraMs(), false), 33);
+          }
+        } else if (anim.reserva) {
+          clearInterval(anim.reserva);
+          anim.reserva = 0;
+        }
+      }, 200);
     }
-  } else if (anim.raf) {
-    cancelAnimationFrame(anim.raf);
-    anim.raf = 0;
+  } else {
+    if (anim.raf) { cancelAnimationFrame(anim.raf); anim.raf = 0; }
+    if (anim.vigia) { clearInterval(anim.vigia); anim.vigia = 0; }
+    if (anim.reserva) { clearInterval(anim.reserva); anim.reserva = 0; }
   }
 }
 // Marcas de stutter para a rolagem: calculadas 1x/s no tick (a
@@ -1459,12 +1493,12 @@ function desenharCargas(agora) {
     desenha("ram-spark", hist.ram);
   }
 }
-function animLoop(agora) {
-  anim.raf = 0;
-  if (!animacaoAtiva()) return;
+function animLoop(agora, viaRaf) {
+  if (viaRaf) anim.raf = 0;
+  if (!animacaoAtiva()) { atualizarMotorAnimacao(); return; }
   // Teto de ~60 desenhos/s mesmo em monitor de 144 Hz.
   if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 15.5) {
-    anim.raf = requestAnimationFrame(animLoop);
+    pedirRaf();
     return;
   }
   const dt = anim.ultimoDesenho
@@ -1485,7 +1519,7 @@ function animLoop(agora) {
     anim.ultimoRotulo = agora;
     atualizarRotuloFrameTime();
   }
-  anim.raf = requestAnimationFrame(animLoop);
+  pedirRaf();
 }
 
 const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
@@ -2141,7 +2175,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.5.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.5.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);
