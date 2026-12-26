@@ -16,6 +16,12 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.5 — animação mais leve
+
+- Frame time a ~30 desenhos/s, secundários a ~10/s (a 60 fps o
+  painel custou 56% de um núcleo medido no PC; antes das
+  animações, ~15%). Rolagem continua suave.
+
 ## Novidades da 1.5.4 — consumo do PC inteiro
 
 - Número principal de consumo/custo = **total estimado do PC na

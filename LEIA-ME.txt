@@ -1,4 +1,4 @@
-Sensor Panel 1.5.4 — Rust
+Sensor Panel 1.5.5 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,11 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.5.5 — animação mais leve
+  - Gráfico de frame time a ~30 desenhos/s e secundários a
+    ~10/s: a 60fps o painel custou 56% de um núcleo no PC
+    (antes das animações eram ~15%); a rolagem continua suave.
 
 NOVIDADES DA 1.5.4 — consumo do PC inteiro
   - O número principal de consumo/custo virou o total
