@@ -640,7 +640,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.5.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.5.2 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -721,7 +721,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.5.1.</span>
+      <span id="update-status">Versão atual 1.5.2.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1363,7 +1363,8 @@ function framesParaGrafico() {
 }
 const anim = {raf: 0, ultimoDesenho: 0, ultimoSecundario: 0,
               ultimoRotulo: 0, teto: 20, calmoDesde: 0, marcasStutter: [],
-              ultimoRafEm: null, vigia: 0, reserva: 0};
+              ultimoRafEm: null, vigia: 0, reserva: 0, erros: 0,
+              ultimoErro: ""};
 function movimentoReduzido() {
   try {
     return !!(window.matchMedia &&
@@ -1510,16 +1511,40 @@ function animLoop(agora, viaRaf) {
     const taxa = ftReplay.atrasoMs > 1200 ? 1.5 : 1;
     ftReplay.atrasoMs = Math.max(0, ftReplay.atrasoMs - dt * taxa);
   }
-  if (document.body.classList.contains("modo-jogo")) desenharFrameTime(agora);
-  if (agora - anim.ultimoSecundario >= 33) {
-    anim.ultimoSecundario = agora;
-    desenharCargas(agora);
-  }
-  if (agora - anim.ultimoRotulo >= 250) {
-    anim.ultimoRotulo = agora;
-    atualizarRotuloFrameTime();
+  // Erro de desenho nao pode matar o motor: conta, mostra no
+  // rodape e segue tentando no proximo quadro.
+  try {
+    if (document.body.classList.contains("modo-jogo")) desenharFrameTime(agora);
+    if (agora - anim.ultimoSecundario >= 33) {
+      anim.ultimoSecundario = agora;
+      desenharCargas(agora);
+    }
+    if (agora - anim.ultimoRotulo >= 250) {
+      anim.ultimoRotulo = agora;
+      atualizarRotuloFrameTime();
+    }
+  } catch (e) {
+    anim.erros++;
+    anim.ultimoErro = String(e && e.message ? e.message : e).slice(0, 60);
   }
   pedirRaf();
+}
+// Estado do motor em texto curto para o rodape: o Marcio ve se
+// os graficos estao rolando ou por que estao pausados.
+function estadoMotorTexto() {
+  if (cfg.animacoes_fluidas === false) return "animações desligadas";
+  if (movimentoReduzido()) return "animações pausadas (movimento reduzido)";
+  if (_descansoAberto || _dimAtual >= 50) return "animações pausadas";
+  if (anim.erros > 0) return "animação com erro: " + anim.ultimoErro;
+  if (anim.reserva) return "gráficos rolando (reserva 30fps)";
+  return "gráficos rolando";
+}
+let _footRightCache = "";
+function atualizarEstadoMotor() {
+  const texto = estadoMotorTexto();
+  if (texto === _footRightCache) return;
+  _footRightCache = texto;
+  $("foot-right").textContent = texto;
 }
 
 const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
@@ -2175,11 +2200,12 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.5.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.5.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);
   atualizarMotorAnimacao();
+  atualizarEstadoMotor();
 }
 
 document.addEventListener("keydown", e => {

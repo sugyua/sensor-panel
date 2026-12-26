@@ -1,4 +1,4 @@
-Sensor Panel 1.5.1 — Rust
+Sensor Panel 1.5.2 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,10 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.5.2 — estado da animação no rodapé
+  - O rodapé mostra se os gráficos estão rolando ou por que
+    estão pausados; erro de desenho não mata mais o motor.
 
 NOVIDADES DA 1.5.1 — correção da rolagem
   - Com jogo em tela cheia o WebView2 pode parar de disparar o
