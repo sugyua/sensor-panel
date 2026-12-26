@@ -15,6 +15,13 @@ use std::process::Command;
 pub const REPO: &str = "sugyua/sensor-panel";
 pub const VERSAO_ATUAL: &str = env!("CARGO_PKG_VERSION");
 
+/// Intervalo entre checagens automaticas de atualizacao (1.1.5):
+/// ao abrir e depois de hora em hora, para o botao de atualizacao
+/// aparecer sem precisar reabrir o painel. 1 checagem/hora nao
+/// martela a API do GitHub; falha de rede so reagenda para a
+/// proxima hora (sem retry apertado, sem erro na tela principal).
+pub const INTERVALO_CHECAGEM_SEGUNDOS: u64 = 3600;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReleaseInfo {
     pub versao: String, // sem o "v" da tag
@@ -328,6 +335,13 @@ mod tests {
             sha256_hex(&vec![b'a'; 1_000_000]),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
+    }
+
+    #[test]
+    fn checagem_automatica_e_de_hora_em_hora() {
+        // 1.1.5: ao abrir + 1x/hora (antes 1x/dia), para o botao
+        // aparecer sem reabrir o painel, sem martelar a API.
+        assert_eq!(INTERVALO_CHECAGEM_SEGUNDOS, 3600);
     }
 
     #[test]

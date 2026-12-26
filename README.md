@@ -16,6 +16,13 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.1.5
+
+- **Checagem de atualização de hora em hora** — antes era ao abrir e
+  1×/dia; agora versão nova publicada com o painel aberto vira botão
+  de atualização na tela em até 1 hora, sem precisar reabrir.
+  Desligar a checagem automática nas Configurações continua valendo.
+
 ## Novidades da 1.1.4
 
 - **Gráfico de frame time no modo jogo** — abaixo do FPS, com o valor

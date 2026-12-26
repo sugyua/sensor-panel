@@ -29,3 +29,6 @@ jobs:
 
       - name: Testes do modo jogo
         run: node tests/modo-jogo.test.js
+
+      - name: Testes da checagem horaria
+        run: node tests/checagem-horaria.test.js

@@ -420,7 +420,7 @@
   </section>
 </div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.1.4 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.1.5 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -459,7 +459,7 @@
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.1.4.</span>
+      <span id="update-status">Versão atual 1.1.5.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1067,7 +1067,7 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.1.4 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.1.5 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
 }
 

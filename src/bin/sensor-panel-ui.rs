@@ -817,8 +817,11 @@ fn main() {
     }
 
     let update = Arc::new(Mutex::new(UpdateState::default()));
-    // Checagem de atualizacao ao abrir e 1x/dia (se ligada na
-    // config). So avisa; baixar/aplicar e clique dele.
+    // Checagem de atualizacao ao abrir e de hora em hora (se
+    // ligada na config; desligada, nao checa). So avisa;
+    // baixar/aplicar e clique dele. Falha de rede apenas espera
+    // o proximo ciclo: sem retry apertado e sem erro visivel na
+    // tela principal (botao ausente sem atualizacao confirmada).
     {
         let update = update.clone();
         let config = config_compartilhada.clone();
@@ -826,7 +829,9 @@ fn main() {
             if config.lock().unwrap().atualizacao_automatica {
                 checar_atualizacao(update.clone());
             }
-            std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
+            std::thread::sleep(std::time::Duration::from_secs(
+                atualizacao::INTERVALO_CHECAGEM_SEGUNDOS,
+            ));
         });
     }
 
