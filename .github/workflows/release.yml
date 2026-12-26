@@ -21,6 +21,7 @@ jobs:
           node tests/graficos.test.js
           node tests/performance.test.js
           node tests/botao-atualizacao.test.js
+          node tests/modo-jogo.test.js
 
       - name: Compilar
         run: |

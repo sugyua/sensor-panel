@@ -4,7 +4,7 @@
 
 use crate::win;
 use crate::{
-    find_exact, find_hwinfo, fps_stats, pick_network_interface, plausible_power, plausible_temp,
+    find_exact, find_hwinfo, fps_stats, frametime_ms, pick_network_interface, plausible_power, plausible_temp,
     pmlog, pmlog_value, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
     NetworkInfo, SharedReading, Snapshot,
 };
@@ -123,6 +123,7 @@ impl Collector {
                 self.fps_last_seen = Some(Instant::now());
                 let (average, low) = fps_stats(self.fps_samples.make_contiguous());
                 FpsInfo {
+                    frametime_ms: frametime_ms(Some(app.fps)),
                     fps: Some(app.fps),
                     average,
                     one_percent_low: low,

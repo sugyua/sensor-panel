@@ -16,6 +16,16 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.1.4
+
+- **Gráfico de frame time no modo jogo** — abaixo do FPS, com o valor
+  atual em ms. É o frame time médio de cada segundo (1000 ÷ FPS do
+  RTSS), não o tempo de cada frame; escala adaptativa de 20 a 50 ms
+  para o pico de stutter aparecer sem achatar a curva.
+- **Números e textos maiores, cartões centralizados** — no modo jogo,
+  nome, temperatura/FPS e carga ficam no centro dos três cartões,
+  com os gráficos na largura total.
+
 ## Novidades da 1.1.3
 
 - **Botão de atualização na tela principal** — quando há versão nova,

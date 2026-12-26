@@ -55,6 +55,9 @@ pub struct NetworkInfo {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FpsInfo {
     pub fps: Option<f64>,
+    /// Frame time medio do segundo em ms, derivado 1000/fps
+    /// (o RTSS entrega FPS medio de 1s, nao frame a frame). 1.1.4.
+    pub frametime_ms: Option<f64>,
     /// Media das amostras de 1s da sessao do jogo atual.
     pub average: Option<f64>,
     /// 1% low das amostras da sessao (mesma conta do painel atual).
@@ -207,8 +210,9 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         .map(|n| format!("\"{}\"", json_escape(n)))
         .collect();
     let fps = format!(
-        "{{\"fps\":{},\"average\":{},\"one_percent_low\":{},\"game_name\":{},\"rtss_running\":{}}}",
+        "{{\"fps\":{},\"frametime_ms\":{},\"average\":{},\"one_percent_low\":{},\"game_name\":{},\"rtss_running\":{}}}",
         opt_f64(s.fps.fps, 0),
+        opt_f64(s.fps.frametime_ms, 2),
         opt_f64(s.fps.average, 0),
         opt_f64(s.fps.one_percent_low, 0),
         opt_str(&s.fps.game_name),
@@ -480,6 +484,15 @@ pub fn parse_rtss(data: &[u8]) -> Option<Vec<RtssApp>> {
     Some(apps)
 }
 
+/// Frame time medio do segundo (ms) a partir do FPS do RTSS.
+/// Sem FPS valido = None (tela mostra "--", nunca inventa).
+pub fn frametime_ms(fps: Option<f64>) -> Option<f64> {
+    match fps {
+        Some(f) if f > 0.0 => Some(1000.0 / f),
+        _ => None,
+    }
+}
+
 /// Media e 1% low das amostras de FPS (mesma conta do Get-FpsStats do
 /// painel atual: ordena e pega o indice floor(1% * (n-1))).
 pub fn fps_stats(samples: &[f64]) -> (Option<f64>, Option<f64>) {
@@ -545,7 +558,7 @@ impl Default for Config {
         Config {
             tamanho_letras_percent: 120,
             tema: "escuro".into(),
-            tarifa_kwh: 0.90,
+            tarifa_kwh: 1.2298,
             avisos: true,
             som_aviso: true,
             celular_ligado: false,
@@ -853,6 +866,7 @@ mod tests {
             ping_ms: Some(9),
             fps: FpsInfo {
                 fps: Some(144.0),
+                frametime_ms: Some(6.94),
                 average: Some(138.0),
                 one_percent_low: Some(99.0),
                 game_name: Some("jogo.exe".into()),
@@ -928,12 +942,20 @@ mod tests {
     }
 
     #[test]
+    fn frametime_derivado_do_fps() {
+        assert!((frametime_ms(Some(88.0)).unwrap() - 11.3636).abs() < 0.001);
+        assert_eq!(frametime_ms(Some(50.0)), Some(20.0));
+        assert_eq!(frametime_ms(None), None);
+        assert_eq!(frametime_ms(Some(0.0)), None);
+    }
+
+    #[test]
     fn potencia_total_e_custo() {
         assert_eq!(power_total(Some(70.0), Some(80.0)), Some(150.0));
         assert_eq!(power_total(None, Some(80.0)), Some(80.0));
         assert_eq!(power_total(None, None), None);
-        // 150 W com tarifa 0,90 = R$ 0,135/h
-        assert!((cost_per_hour(150.0, 0.90) - 0.135).abs() < 1e-9);
+        // 150 W com tarifa 1,2298 = R$ 0,18447/h
+        assert!((cost_per_hour(150.0, 1.2298) - 0.18447).abs() < 1e-9);
     }
 
     #[test]
@@ -941,7 +963,7 @@ mod tests {
         let c = Config {
             tamanho_letras_percent: 135,
             tema: "daltonico".into(),
-            tarifa_kwh: 0.90,
+            tarifa_kwh: 1.2298,
             avisos: true,
             som_aviso: false,
             celular_ligado: true,
@@ -956,10 +978,10 @@ mod tests {
             alerta_topico: "sensor-panel-abc123".into(),
         };
         assert_eq!(parse_config(&format_config(&c)), c);
-        // Lixo/ausente = padroes (celular desligado, tarifa padrao).
+        // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).
         let d = parse_config("nada a ver");
         assert_eq!(d, Config::default());
-        assert!(!d.celular_ligado && d.tarifa_kwh == 0.90);
+        assert!(!d.celular_ligado && d.tarifa_kwh == 1.2298);
         // Valores fora da faixa sao limitados, nao quebram.
         let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"roxo\", \"celular_porta\": 80}");
         assert_eq!(e.tamanho_letras_percent, 150);

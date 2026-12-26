@@ -26,3 +26,6 @@ jobs:
 
       - name: Testes do botao de atualizacao
         run: node tests/botao-atualizacao.test.js
+
+      - name: Testes do modo jogo
+        run: node tests/modo-jogo.test.js

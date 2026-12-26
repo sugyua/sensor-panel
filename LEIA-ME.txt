@@ -1,4 +1,4 @@
-Sensor Panel 1.1.3 — Rust
+Sensor Panel 1.1.4 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -25,6 +25,15 @@ O QUE MOSTRA
   FPS com média e 1% low via RTSS, consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.1.4
+  - Modo jogo: gráfico de frame time abaixo do FPS, com o valor
+    atual em ms. É o frame time médio de cada segundo (1000 ÷ FPS
+    do RTSS), não o tempo de cada frame: pico dentro do segundo
+    aparece suavizado. Escala adaptativa entre 20 e 50 ms.
+  - Modo jogo com números e textos maiores e os três cartões
+    centralizados (nome, temperatura/FPS e carga no centro);
+    gráficos na largura total do cartão.
 
 NOVIDADES DA 1.1.3
   - Botão de atualização na tela principal: quando há versão nova,
