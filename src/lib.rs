@@ -77,8 +77,13 @@ pub struct FpsInfo {
     pub stutters_sessao: Option<u64>,
     /// Segundos da sessao atual (desde que o painel viu o jogo).
     pub sessao_segundos: Option<f64>,
-    /// Frame times recentes (ms, ate 180) para o grafico real.
+    /// Frame times recentes (ms, ate 1500 = ~10s a 150 FPS) para
+    /// o grafico de rolagem suave (1.5.0; antes 180, ~2-3s).
     pub frame_times_ms: Vec<f64>,
+    /// Total de frames da sessao: a tela usa para saber quantos
+    /// frames do lote de 1s sao novos e revelar no ritmo real
+    /// (replay), sem a janela pular. 1.5.0.
+    pub frames_total: Option<u64>,
     pub game_name: Option<String>,
     /// RTSS aberto (memoria compartilhada presente), mesmo sem jogo.
     pub rtss_running: bool,
@@ -250,7 +255,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         .map(|v| format!("{v:.2}"))
         .collect();
     let fps = format!(
-        "{{\"fps\":{},\"frametime_ms\":{},\"average\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"frame_time_ultimo_ms\":{},\"frame_time_fonte\":{},\"stutters_sessao\":{},\"sessao_segundos\":{},\"frame_times_ms\":[{}],\"game_name\":{},\"rtss_running\":{}}}",
+        "{{\"fps\":{},\"frametime_ms\":{},\"average\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"frame_time_ultimo_ms\":{},\"frame_time_fonte\":{},\"stutters_sessao\":{},\"sessao_segundos\":{},\"frame_times_ms\":[{}],\"frames_total\":{},\"game_name\":{},\"rtss_running\":{}}}",
         opt_f64(s.fps.fps, 0),
         opt_f64(s.fps.frametime_ms, 2),
         opt_f64(s.fps.average, 0),
@@ -261,6 +266,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         s.fps.stutters_sessao.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         opt_f64(s.fps.sessao_segundos, 0),
         frame_times.join(","),
+        s.fps.frames_total.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         opt_str(&s.fps.game_name),
         s.fps.rtss_running,
     );
@@ -733,6 +739,9 @@ pub struct Config {
     /// consumo/custo do dia e clima), apos idle fora de jogo.
     pub descanso: bool,
     pub descanso_minutos: u32,
+    /// 1.5.0: animacoes fluidas (graficos rolando via
+    /// requestAnimationFrame). Desligada volta ao desenho de 1s.
+    pub animacoes_fluidas: bool,
 }
 
 impl Default for Config {
@@ -769,6 +778,7 @@ impl Default for Config {
             pixel_shift: true,
             descanso: true,
             descanso_minutos: 10,
+            animacoes_fluidas: true,
         }
     }
 }
@@ -886,12 +896,14 @@ pub fn parse_config(text: &str) -> Config {
         descanso_minutos: cfg_num(text, "descanso_minutos")
             .map(|v| (v as i64).clamp(1, 120) as u32)
             .unwrap_or(d.descanso_minutos),
+        animacoes_fluidas: cfg_bool(text, "animacoes_fluidas")
+            .unwrap_or(d.animacoes_fluidas),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"animacoes_fluidas\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -919,6 +931,7 @@ pub fn format_config(c: &Config) -> String {
         c.pixel_shift,
         c.descanso,
         c.descanso_minutos,
+        c.animacoes_fluidas,
     )
 }
 
@@ -1308,6 +1321,7 @@ mod tests {
             pixel_shift: false,
             descanso: false,
             descanso_minutos: 20,
+            animacoes_fluidas: false,
         };
         assert_eq!(parse_config(&format_config(&c)), c);
         // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).
@@ -1326,6 +1340,10 @@ mod tests {
         assert!(d.noturno_intensidade_percent == 25 && d.escurecer_parado);
         assert!(d.escurecer_parado_minutos == 5 && d.pixel_shift);
         assert!(d.descanso && d.descanso_minutos == 10);
+        // 1.5.0: animacoes fluidas ligadas por padrao; config
+        // antiga sem o campo tambem liga (padrao), desligar persiste.
+        assert!(d.animacoes_fluidas);
+        assert!(!parse_config("{\"animacoes_fluidas\": false}").animacoes_fluidas);
         let f = parse_config(
             "{\"noturno_inicio_hora\": 99, \"noturno_intensidade_percent\": 500, \"descanso_minutos\": 0}",
         );

@@ -16,6 +16,27 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.0 — animações fluidas
+
+- **Gráfico de frame time estilo Afterburner**: últimos **10
+  segundos** frame a frame rolando contínuo (antes: janela de
+  ~2–3 s que pulava a cada segundo). Os frames chegam em lote de
+  1 s e são revelados no ritmo real do jogo ao longo do segundo
+  seguinte — gráfico ~1 s atrás do tempo real, nenhum frame
+  inventado.
+- **Envelope mínimo/máximo por coluna de pixel** (pico de stutter
+  não some na decimação), referências tracejadas em **16,7 ms**
+  (60 FPS) e **33,3 ms** (30 FPS) e escala estável em degraus com
+  histerese (sobe na hora, desce devagar).
+- Número do frame time = **mediana dos últimos 30 frames** a
+  4×/s (não pisca); o gráfico segue com o dado bruto.
+- Cargas e mini-gráficos rolam entre amostras de 1 s, marcas de
+  evento acompanham, barras com transição suave e fade curto nas
+  trocas de tela. **"Animações fluidas"** nas Configurações
+  (padrão ligada; desligada volta ao desenho de 1 s), respeitando
+  `prefers-reduced-motion`; pausa total na bandeja/descanso/
+  escurecido, textos seguem no tick de 1 s.
+
 ## Novidades da 1.4.0 — proteção da telinha, celular e descanso
 
 - **Proteção da telinha** (tudo desligável nas Configurações; é uma

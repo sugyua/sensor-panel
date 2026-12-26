@@ -1,4 +1,4 @@
-Sensor Panel 1.4.0 — Rust
+Sensor Panel 1.5.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,30 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.5.0 — animações fluidas
+  - Gráficos rolando de verdade (estilo MSI Afterburner): o
+    gráfico de frame time mostra os últimos 10 segundos frame a
+    frame e rola contínuo, sem a janela pular a cada segundo.
+    Como os frames chegam em lote de 1s, eles são revelados no
+    ritmo real do jogo ao longo do segundo seguinte (o gráfico
+    fica ~1s atrás do tempo real; nenhum frame é inventado).
+  - Envelope por coluna de pixel (mínimo/máximo): pico de
+    stutter não some quando há mais frames que pixels. Linhas
+    de referência tracejadas em 16,7 ms (60 FPS) e 33,3 ms
+    (30 FPS); escala estável em degraus (sobe na hora se
+    estourar, desce devagar), sem o teto dançando.
+  - O número do frame time é a mediana dos últimos 30 frames,
+    atualizando 4x/s para não piscar (o gráfico continua com
+    cada frame real, sem suavização).
+  - Carga GPU/CPU e mini-gráficos rolam entre as amostras de
+    1s; marcas de evento acompanham; barras VRAM/RAM com
+    transição suave; fade curto nas trocas de tela.
+  - Configuração "Animações fluidas" (ligada por padrão):
+    desligada, volta ao desenho de 1 em 1 segundo. Respeita o
+    "reduzir movimento" do Windows/WebView. Na bandeja, no
+    descanso ou escurecido, a animação pausa por completo;
+    os textos continuam atualizando 1x/s como sempre.
 
 NOVIDADES DA 1.4.0 — proteção da telinha, celular e descanso
   - Proteção da telinha (tudo desligável nas Configurações, é só

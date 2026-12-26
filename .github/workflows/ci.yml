@@ -41,3 +41,6 @@ jobs:
 
       - name: Testes do lote C
         run: node tests/lote-c.test.js
+
+      - name: Testes das animacoes fluidas
+        run: node tests/animacoes.test.js

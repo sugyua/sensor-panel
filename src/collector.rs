@@ -249,7 +249,7 @@ impl Collector {
                     .frames_ms
                     .iter()
                     .rev()
-                    .take(180)
+                    .take(1500)
                     .rev()
                     .copied()
                     .collect();
@@ -264,6 +264,7 @@ impl Collector {
                     stutters_sessao: Some(sessao.stutters),
                     sessao_segundos,
                     frame_times_ms: recentes,
+                    frames_total: Some(sessao.frames_ms.len() as u64),
                     game_name: Some(app.name),
                     rtss_running,
                 }

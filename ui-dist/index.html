@@ -471,6 +471,22 @@
     #descanso-clima { font-size: 1.35rem; margin-top: .7rem; }
     #descanso-consumo { font-size: 1.1rem; margin-top: .35rem; }
   }
+  /* 1.5.0: animacoes fluidas. Fade curto nas trocas de tela e
+     barras acompanhando o tick de 1s sem tranco. Desligavel nas
+     Configuracoes (body.sem-animacao) e respeita o
+     prefers-reduced-motion do sistema/WebView. */
+  @keyframes painel-fade { from { opacity: 0; } to { opacity: 1; } }
+  main, body.modo-jogo #modo-jogo { animation: painel-fade .25s ease; }
+  #resumo-sessao.aberto, #descanso.aberto { animation: painel-fade .25s ease; }
+  body:not(.sem-animacao) .bar > i { transition: width .95s linear, background .3s; }
+  body.sem-animacao *, body.sem-animacao *::before, body.sem-animacao *::after {
+    animation-duration: .01ms !important; transition-duration: .01ms !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important; transition-duration: .01ms !important;
+    }
+  }
   @media (max-width: 760px), (max-aspect-ratio: 3/4) {
     #descanso-relogio { font-size: 4.6rem; }
     #descanso-clima { font-size: 1.15rem; }
@@ -624,7 +640,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.4.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.5.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -666,6 +682,8 @@
         <option value="fps-gpu">FPS + GPU (2 cartões)</option>
         <option value="completo">Completo: FPS + GPU + CPU + Memória</option>
       </select></label>
+    <label>Animações fluidas (gráficos rolando)
+      <input type="checkbox" id="cfg-animacoes"></label>
     <label>Silenciar aviso da temperatura do disco E:
       <input type="checkbox" id="cfg-silenciar-disco-e"></label>
     <label>Checar atualização ao abrir
@@ -703,7 +721,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.4.0.</span>
+      <span id="update-status">Versão atual 1.5.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -820,7 +838,7 @@ function pushHist(key, v) {
   // No modo jogo os cartoes principais estao escondidos: guardar a
   // amostra, mas nao desenhar grafico invisivel (o modo jogo
   // desenha os dele em avaliarModoJogo).
-  if (!document.body.classList.contains("modo-jogo")) {
+  if (!document.body.classList.contains("modo-jogo") && !animacaoAtiva()) {
     drawSpark(key + "-spark", hist[key], undefined,
               marcasEventos(eventos, Date.now(), hist[key].length));
   }
@@ -1077,6 +1095,84 @@ function frametimeTeto(data) {
   const maior = recentes.length ? Math.max.apply(null, recentes) : 0;
   return Math.min(50, Math.max(20, maior * 1.2));
 }
+// ---- 1.5.0: animacoes fluidas (graficos rolando) ----
+// O lote de frames chega a cada 1s; em vez de a janela pular de
+// uma vez (o "estranho" da 1.4.0), os frames sao revelados no
+// ritmo real deles ao longo do segundo seguinte (replay): o
+// grafico rola continuo, ~1s atras do tempo real, sem inventar
+// frame nenhum. Janela de 10s (antes 180 frames = ~2-3s).
+const FT_JANELA_MS = 10000;
+const FT_ATRASO_MS = 1000;
+function medianaValores(valores) {
+  const v = (valores || []).filter(x => x != null && isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const meio = Math.floor(v.length / 2);
+  return v.length % 2 ? v[meio] : (v[meio - 1] + v[meio]) / 2;
+}
+// Quantos frames do lote sao novos, pelo contador total da
+// sessao. null = perdeu o fio (primeira leitura, troca de jogo,
+// lote maior que a janela): recomeca da janela recebida.
+function novosFramesDoLote(janela, totalNovo, totalAnterior) {
+  if (!Array.isArray(janela) || !janela.length) return null;
+  if (totalNovo == null || totalAnterior == null) return null;
+  const novos = totalNovo - totalAnterior;
+  if (novos <= 0) return [];
+  if (novos > janela.length) return null;
+  return janela.slice(janela.length - novos);
+}
+// Envelope min/max por coluna de pixel, com x em TEMPO (cada
+// frame ocupa a propria duracao, como no Afterburner): pico de
+// stutter nao some na decimacao, mesmo com 900 frames em 380px.
+function envelopeTempo(frames, janelaMs, colunas) {
+  const out = new Array(colunas).fill(null);
+  let fim = 0; // ms atras da borda direita
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const ft = frames[i];
+    if (!(ft > 0)) continue;
+    const centro = fim + ft / 2;
+    if (centro > janelaMs) break;
+    const col = Math.min(colunas - 1,
+      Math.max(0, Math.floor((1 - centro / janelaMs) * colunas)));
+    const atual = out[col];
+    if (!atual) out[col] = {min: ft, max: ft};
+    else {
+      if (ft < atual.min) atual.min = ft;
+      if (ft > atual.max) atual.max = ft;
+    }
+    fim += ft;
+    if (fim > janelaMs) break;
+  }
+  return out;
+}
+// Escala estavel com histerese: degraus fixos, sobe na hora se
+// estourar, desce um degrau so apos 5s calmo. O teto nao danca.
+const FT_TETOS = [20, 25, 33.3, 50, 66.7, 100, 133.3, 200];
+function tetoDesejado(maior) {
+  const alvo = Math.max(20, (maior || 0) * 1.2);
+  for (const t of FT_TETOS) if (t >= alvo) return t;
+  return FT_TETOS[FT_TETOS.length - 1];
+}
+function escalaFrametime(tetoAtual, maior, segundosCalmo) {
+  const desejado = tetoDesejado(maior);
+  if (desejado > tetoAtual) return desejado;
+  if (desejado < tetoAtual && segundosCalmo >= 5) {
+    const i = FT_TETOS.indexOf(tetoAtual);
+    return i > 0 ? FT_TETOS[i - 1] : tetoAtual;
+  }
+  return tetoAtual;
+}
+// Motor de animacao: so roda com a janela visivel, animacao
+// ligada, sem movimento reduzido e fora do descanso/escurecido.
+function animacaoDeveRodar(estado) {
+  return !!(estado.ligada && estado.rafDisponivel &&
+            !estado.movimentoReduzido && estado.visivel &&
+            !estado.descanso && estado.escurecimento < 50);
+}
+// Fracao do segundo desde o ultimo snapshot (rolagem das cargas).
+function fracaoRolagem(agoraMs, ultimoSnapshotMs) {
+  if (ultimoSnapshotMs == null) return 0;
+  return Math.min(1, Math.max(0, (agoraMs - ultimoSnapshotMs) / 1000));
+}
 // Cache por grafico: tamanho e cor so sao relidos quando a janela
 // muda de tamanho ou o tema muda. Antes cada tick relia layout
 // (getBoundingClientRect + getComputedStyle) e realocava o bitmap
@@ -1087,7 +1183,7 @@ if (window.addEventListener) {
     for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
   });
 }
-function drawSpark(id, data, teto, marcas) {
+function drawSpark(id, data, teto, marcas, opcoes) {
   const c = $(id); if (!c) return;
   const cache = sparkCache[id] || (sparkCache[id] = {w: 0, h: 0, cor: null});
   if (!cache.w) {
@@ -1102,13 +1198,16 @@ function drawSpark(id, data, teto, marcas) {
   if (c.height !== alvoH) c.height = alvoH;
   const w = cache.w, hgt = cache.h;
   if (data.length < 2) return;
+  const opts = opcoes || {};
   // Curva nos mesmos pixels do desenho anterior (PC parado, valor
   // variando menos de 1px no grafico pequeno): nao redesenha.
+  // Desenho animado (1.5.0) sempre redesenha: e a rolagem.
   const ys = data.map(v => Math.round(sparkYEscala(v, hgt, teto || 100) * 2));
   // Marcas de eventos (item 6) entram na assinatura: marca nova
   // redesenha mesmo com a curva nos mesmos pixels.
   const marcasKey = (marcas || []).map(m => m.tipo + "@" + m.frac.toFixed(3)).join(",");
-  if (cache.ys && cache.ys.length === ys.length && cache.marcasKey === marcasKey &&
+  if (!opts.animado && cache.ys && cache.ys.length === ys.length &&
+      cache.marcasKey === marcasKey &&
       cache.ys.every((y, i) => y === ys[i])) return;
   cache.ys = ys; cache.marcasKey = marcasKey;
   const ctx = c.getContext("2d");
@@ -1120,14 +1219,62 @@ function drawSpark(id, data, teto, marcas) {
     cache.cor = getComputedStyle(c.closest("section")).getPropertyValue("--accent").trim();
   }
   const color = cache.cor;
-  ctx.beginPath();
-  ys.forEach((y2, i) => {
-    const x = i / Math.max(1, ys.length - 1) * w, y = y2 / 2;
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  });
-  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
-  ctx.lineTo(w, hgt); ctx.lineTo(0, hgt); ctx.closePath();
-  ctx.fillStyle = color + "22"; ctx.fill();
+  // Linhas de referencia rotuladas (frame time: 16,7ms = 60 FPS,
+  // 33,3ms = 30 FPS), so as que cabem abaixo do teto atual.
+  if (opts.referencias) {
+    ctx.font = "9px 'Segoe UI', system-ui, sans-serif";
+    for (const ref of opts.referencias) {
+      if (!(ref < (teto || 100))) continue;
+      const y = sparkYEscala(ref, hgt, teto);
+      ctx.strokeStyle = "rgba(139,150,171,.45)"; ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(139,150,171,.95)";
+      ctx.fillText(ref.toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1}), 3, Math.max(9, y - 2));
+    }
+  }
+  if (opts.envelope) {
+    // Frame time estilo Afterburner (1.5.0): envelope min/max por
+    // coluna de pixel com x em tempo; preenchimento sutil entre
+    // min e max, linha fina no maximo. Pico nao some.
+    const colunas = Math.max(10, Math.floor(w));
+    const env = envelopeTempo(data, opts.janelaMs || FT_JANELA_MS, colunas);
+    const pontos = [];
+    for (let i = 0; i < colunas; i++) {
+      if (env[i]) pontos.push({x: i / (colunas - 1) * w,
+        yMax: sparkYEscala(env[i].max, hgt, teto),
+        yMin: sparkYEscala(env[i].min, hgt, teto)});
+    }
+    if (pontos.length > 1) {
+      ctx.beginPath();
+      pontos.forEach((pt, i) => i ? ctx.lineTo(pt.x, pt.yMax) : ctx.moveTo(pt.x, pt.yMax));
+      for (let i = pontos.length - 1; i >= 0; i--) ctx.lineTo(pontos[i].x, pontos[i].yMin);
+      ctx.closePath();
+      ctx.fillStyle = color + "2e"; ctx.fill();
+      ctx.beginPath();
+      pontos.forEach((pt, i) => i ? ctx.lineTo(pt.x, pt.yMax) : ctx.moveTo(pt.x, pt.yMax));
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.stroke();
+      const ultimo = pontos[pontos.length - 1];
+      ctx.beginPath(); ctx.arc(ultimo.x, ultimo.yMax, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+    }
+  } else {
+    // Carga/uso: linha com deslocamento subpixel da rolagem
+    // (opts.deslocamento em amostras, 0..1 entre ticks de 1s);
+    // a ponta direita estende reta ate a borda (so visual).
+    const dx = w / Math.max(1, ys.length - 1);
+    const shift = (opts.deslocamento || 0) * dx;
+    ctx.beginPath();
+    ys.forEach((y2, i) => {
+      const x = i * dx - shift, y = y2 / 2;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    if (shift > 0) ctx.lineTo(w, ys[ys.length - 1] / 2);
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.lineTo(w, hgt); ctx.lineTo(0, hgt); ctx.closePath();
+    ctx.fillStyle = color + "22"; ctx.fill();
+  }
   // Linha do tempo de eventos (1.3.0 item 6): risquinho vertical
   // discreto na posicao do evento; expira com a janela do grafico
   // (quem monta as marcas ja descarta o que saiu da janela).
@@ -1142,6 +1289,203 @@ function drawSpark(id, data, teto, marcas) {
     ctx.beginPath(); ctx.moveTo(x, 1); ctx.lineTo(x, hgt - 1); ctx.stroke();
     ctx.globalAlpha = 1;
   }
+}
+
+// ---- Motor de animacao (1.5.0) ----
+// requestAnimationFrame so com janela visivel e algo animando;
+// pausa total na bandeja (document.hidden), no descanso e no
+// escurecido forte. Teto de ~60 desenhos/s no grafico de frame
+// time e ~30/s nos secundarios. Textos continuam no tick de 1s
+// (performance 1.1.2 intacta: DOM so escreve o que mudou).
+const agoraMs = () => (typeof performance !== "undefined" && performance.now)
+  ? performance.now() : Date.now();
+let ultimoSnapshotEm = null;
+// Replay do frame time: frames recebidos, quanto falta revelar
+// (atrasoMs) e o contador total para achar os novos do lote.
+const ftReplay = {frames: [], atrasoMs: FT_ATRASO_MS, totalRecebido: null,
+                  jogo: null, fonte: null};
+function resetReplay(jogo) {
+  ftReplay.frames = [];
+  ftReplay.atrasoMs = FT_ATRASO_MS;
+  ftReplay.totalRecebido = null;
+  ftReplay.jogo = jogo;
+  ftReplay.fonte = null;
+  anim.marcasStutter = [];
+  anim.teto = 20;
+  anim.calmoDesde = 0;
+}
+function alimentarReplay(f) {
+  ftReplay.fonte = "rtss-anel";
+  const novos = novosFramesDoLote(f.frame_times_ms, f.frames_total,
+                                  ftReplay.totalRecebido);
+  if (novos === null) {
+    // Primeira leitura/troca de jogo: janela inteira de uma vez,
+    // revelacao comeca 1s atras do fim (grafico ja nasce cheio).
+    ftReplay.frames = f.frame_times_ms.slice();
+    ftReplay.atrasoMs = FT_ATRASO_MS;
+  } else if (novos.length) {
+    for (const v of novos) ftReplay.frames.push(v);
+    // O lote novo entra atras do ponto de revelacao: o atraso
+    // cresce o tamanho do lote e a borda direita nao pula.
+    ftReplay.atrasoMs += novos.reduce((a, b) => a + b, 0);
+  }
+  ftReplay.totalRecebido = f.frames_total;
+  // Poda: guarda a janela + atraso + folga, nada alem disso.
+  let soma = 0, corte = ftReplay.frames.length;
+  const limite = FT_JANELA_MS + ftReplay.atrasoMs + 2000;
+  while (corte > 0 && soma < limite) { corte--; soma += ftReplay.frames[corte]; }
+  if (corte > 0) ftReplay.frames.splice(0, corte);
+}
+// Frames ja revelados dentro da janela de 10s (o que o grafico
+// mostra agora). Frame parcial na borda conta como nao revelado.
+function framesParaGrafico() {
+  let somaAtraso = 0, fim = ftReplay.frames.length;
+  while (fim > 0 && somaAtraso < ftReplay.atrasoMs) {
+    fim--; somaAtraso += ftReplay.frames[fim];
+  }
+  let soma = 0, inicio = fim;
+  while (inicio > 0 && soma < FT_JANELA_MS) {
+    inicio--; soma += ftReplay.frames[inicio];
+  }
+  return ftReplay.frames.slice(inicio, fim);
+}
+const anim = {raf: 0, ultimoDesenho: 0, ultimoSecundario: 0,
+              ultimoRotulo: 0, teto: 20, calmoDesde: 0, marcasStutter: []};
+function movimentoReduzido() {
+  try {
+    return !!(window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  } catch (e) { return false; }
+}
+function animacaoAtiva() {
+  return animacaoDeveRodar({
+    ligada: cfg.animacoes_fluidas !== false,
+    rafDisponivel: typeof requestAnimationFrame === "function",
+    movimentoReduzido: movimentoReduzido(),
+    visivel: !document.hidden,
+    descanso: _descansoAberto,
+    escurecimento: _dimAtual < 0 ? 0 : _dimAtual,
+  });
+}
+function atualizarMotorAnimacao() {
+  if (animacaoAtiva()) {
+    if (!anim.raf) {
+      anim.ultimoDesenho = 0;
+      anim.raf = requestAnimationFrame(animLoop);
+    }
+  } else if (anim.raf) {
+    cancelAnimationFrame(anim.raf);
+    anim.raf = 0;
+  }
+}
+// Marcas de stutter para a rolagem: calculadas 1x/s no tick (a
+// conta e pesada para 60x/s) e guardadas pela idade; temp/ping
+// vem dos eventos, como antes.
+function atualizarMarcasStutter() {
+  const frames = framesParaGrafico();
+  const recentes = frames.slice(-600);
+  const base = frames.length - recentes.length;
+  anim.marcasStutter = indicesStutter(recentes).map(i => {
+    let idade = 0;
+    for (let k = base + i + 1; k < frames.length; k++) idade += frames[k];
+    return {em: agoraMs(), idadeMs: idade};
+  });
+}
+function marcasAnimadas() {
+  const agora = agoraMs();
+  const agoraParede = Date.now();
+  const out = [];
+  for (const m of anim.marcasStutter) {
+    const idade = m.idadeMs + (agora - m.em);
+    if (idade <= FT_JANELA_MS) out.push({frac: 1 - idade / FT_JANELA_MS, tipo: "stutter"});
+  }
+  for (const e of eventos) {
+    if (e.tipo === "stutter") continue; // ja marcado pelo frame
+    const idade = agoraParede - e.t;
+    if (idade >= 0 && idade <= FT_JANELA_MS) {
+      out.push({frac: 1 - idade / FT_JANELA_MS, tipo: e.tipo});
+    }
+  }
+  return out;
+}
+function desenharFrameTime(agora) {
+  const frames = framesParaGrafico();
+  hist.ft = frames;
+  let maior = 0;
+  for (let i = Math.max(0, frames.length - 300); i < frames.length; i++) {
+    if (frames[i] > maior) maior = frames[i];
+  }
+  if (maior * 1.2 < anim.teto * 0.75) {
+    if (!anim.calmoDesde) anim.calmoDesde = agora;
+  } else {
+    anim.calmoDesde = 0;
+  }
+  const calmo = anim.calmoDesde ? (agora - anim.calmoDesde) / 1000 : 0;
+  const novoTeto = escalaFrametime(anim.teto, maior, calmo);
+  if (novoTeto !== anim.teto) { anim.teto = novoTeto; anim.calmoDesde = 0; }
+  drawSpark("mj-ft-spark", frames, anim.teto, marcasAnimadas(),
+            {envelope: true, janelaMs: FT_JANELA_MS,
+             referencias: [16.7, 33.3], animado: true});
+}
+// Rotulo numerico suavizado: mediana dos ultimos ~30 frames
+// revelados, ~4x/s, para nao piscar. O grafico segue bruto.
+function atualizarRotuloFrameTime() {
+  if (!document.body.classList.contains("modo-jogo")) return;
+  if (ftReplay.fonte !== "rtss-anel") return;
+  const med = medianaValores(framesParaGrafico().slice(-30));
+  $("mj-ft").textContent = med != null ? num(med, 1) : "--";
+}
+// Graficos de carga rolando entre amostras de 1s (deslocamento
+// subpixel); marcas de evento acompanham a rolagem.
+function desenharCargas(agora) {
+  const fracao = fracaoRolagem(agora, ultimoSnapshotEm);
+  const agoraEv = Date.now();
+  const desenha = (id, dados) => {
+    const marcas = marcasEventos(eventos, agoraEv, dados.length)
+      .map(m => ({frac: m.frac - fracao / Math.max(1, dados.length - 1), tipo: m.tipo}))
+      .filter(m => m.frac >= 0);
+    drawSpark(id, dados, undefined, marcas,
+              {deslocamento: fracao, animado: true});
+  };
+  if (document.body.classList.contains("modo-jogo")) {
+    desenha("mj-gpu-spark", hist.gpu);
+    desenha("mj-cpu-spark", hist.cpu);
+    if (layoutValido(cfg.modo_jogo_layout) === "completo") {
+      desenha("mj-mem-spark", hist.ram);
+    }
+  } else if (!_descansoAberto) {
+    desenha("gpu-spark", hist.gpu);
+    desenha("cpu-spark", hist.cpu);
+    desenha("ram-spark", hist.ram);
+  }
+}
+function animLoop(agora) {
+  anim.raf = 0;
+  if (!animacaoAtiva()) return;
+  // Teto de ~60 desenhos/s mesmo em monitor de 144 Hz.
+  if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 15.5) {
+    anim.raf = requestAnimationFrame(animLoop);
+    return;
+  }
+  const dt = anim.ultimoDesenho
+    ? Math.min(100, agora - anim.ultimoDesenho) : 16.7;
+  anim.ultimoDesenho = agora;
+  // Revela o lote no ritmo real; se atrasou demais (tick
+  // demorou), acelera 1,5x ate voltar ao atraso normal.
+  if (ftReplay.frames.length && ftReplay.atrasoMs > 0) {
+    const taxa = ftReplay.atrasoMs > 1200 ? 1.5 : 1;
+    ftReplay.atrasoMs = Math.max(0, ftReplay.atrasoMs - dt * taxa);
+  }
+  if (document.body.classList.contains("modo-jogo")) desenharFrameTime(agora);
+  if (agora - anim.ultimoSecundario >= 33) {
+    anim.ultimoSecundario = agora;
+    desenharCargas(agora);
+  }
+  if (agora - anim.ultimoRotulo >= 250) {
+    anim.ultimoRotulo = agora;
+    atualizarRotuloFrameTime();
+  }
+  anim.raf = requestAnimationFrame(animLoop);
 }
 
 const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
@@ -1212,13 +1556,17 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            protecao_noturna: true, noturno_inicio_hora: 23, noturno_fim_hora: 7,
            noturno_intensidade_percent: 25, escurecer_parado: true,
            escurecer_parado_minutos: 5, escurecer_parado_intensidade_percent: 50,
-           pixel_shift: true, descanso: true, descanso_minutos: 10};
+           pixel_shift: true, descanso: true, descanso_minutos: 10,
+           animacoes_fluidas: true};
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
   document.body.dataset.mjLayout = layoutValido(cfg.modo_jogo_layout);
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
+  document.body.classList.toggle("sem-animacao",
+    cfg.animacoes_fluidas === false || movimentoReduzido());
   aplicarPixelShift();
+  atualizarMotorAnimacao();
 }
 // Pixel shift (item 8): desloca os blocos principais ate 2 px,
 // trocando a cada minuto; desligado volta para o lugar. So escreve
@@ -1265,6 +1613,7 @@ function preencherCfg() {
   $("cfg-pixel-shift").checked = cfg.pixel_shift !== false;
   $("cfg-descanso").checked = cfg.descanso !== false;
   $("cfg-descanso-minutos").value = cfg.descanso_minutos;
+  $("cfg-animacoes").checked = cfg.animacoes_fluidas !== false;
   $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
   $("cfg-atalho").checked = !!cfg.atalho_oficial;
 }
@@ -1320,6 +1669,7 @@ async function salvarCfg() {
     pixel_shift: $("cfg-pixel-shift").checked,
     descanso: $("cfg-descanso").checked,
     descanso_minutos: parseInt($("cfg-descanso-minutos").value, 10),
+    animacoes_fluidas: $("cfg-animacoes").checked,
   });
   try {
     await invoke("save_config", {text: JSON.stringify(cfg)});
@@ -1492,37 +1842,55 @@ function avaliarModoJogo(s) {
   // Frame time (item 1): com anel do RTSS, grafico e valor sao
   // frame a frame de verdade (ultimos frames); sem anel, media
   // de cada segundo, rotulada como media.
-  if (f.game_name !== mjJogoAtual) { mjJogoAtual = f.game_name; hist.ft.length = 0; }
+  if (f.game_name !== mjJogoAtual) {
+    mjJogoAtual = f.game_name;
+    hist.ft.length = 0;
+    resetReplay(f.game_name);
+  }
   const frameReal = f.frame_time_fonte === "rtss-anel" &&
     Array.isArray(f.frame_times_ms) && f.frame_times_ms.length > 1;
-  let ft;
   if (frameReal) {
-    hist.ft = f.frame_times_ms.slice(-180);
-    ft = f.frame_time_ultimo_ms;
-    $("mj-ft-nome").textContent = "frame time (último frame) ";
-    $("mj-ft-rotulo").title = "Tempo real de cada frame (anel do RTSS); gráfico = últimos frames. Stutter = frame > 2x a mediana recente e > 25 ms";
+    // 1.5.0: o lote de 1s alimenta o replay; quem desenha e o
+    // motor de animacao (rolagem suave, janela de 10s, envelope
+    // por pixel). Sem animacao, desenha estatico aqui no tick.
+    alimentarReplay(f);
+    atualizarMarcasStutter();
+    $("mj-ft-nome").textContent = "frame time (mediana) ";
+    $("mj-ft-rotulo").title = "Mediana dos últimos 30 frames (anel do RTSS), para o número não piscar; o gráfico mostra cada frame real dos últimos 10s, rolando no ritmo do jogo. Stutter = frame > 2x a mediana recente e > 25 ms";
+    if (!animacaoAtiva()) {
+      const frames = framesParaGrafico();
+      const med = medianaValores(frames.slice(-30));
+      $("mj-ft").textContent = jogando && med != null ? num(med, 1) : "--";
+      desenharFrameTime(agoraMs());
+    }
   } else {
-    ft = f.frametime_ms != null ? f.frametime_ms : frametimeMs(f.fps);
+    ftReplay.fonte = null;
+    const ft = f.frametime_ms != null ? f.frametime_ms : frametimeMs(f.fps);
     if (jogando && ft != null) {
       hist.ft.push(ft);
       if (hist.ft.length > HIST_MAX) hist.ft.shift();
     }
     $("mj-ft-nome").textContent = "frame time médio/s ";
     $("mj-ft-rotulo").title = "Frame time médio de cada segundo (1000 ÷ FPS do RTSS); sem o anel frame a frame nesta leitura";
+    const med = medianaValores(hist.ft.slice(-5));
+    $("mj-ft").textContent = jogando && med != null ? num(med, 1) : "--";
+    drawSpark("mj-ft-spark", hist.ft, frametimeTeto(hist.ft),
+              marcasFrameTime(eventos, Date.now(), hist.ft));
   }
-  $("mj-ft").textContent = jogando && ft != null ? num(ft, 1) : "--";
-  const agoraEv = Date.now();
-  drawSpark("mj-ft-spark", hist.ft, frametimeTeto(hist.ft),
-            marcasFrameTime(eventos, agoraEv, hist.ft));
-  drawSpark("mj-gpu-spark", hist.gpu, undefined,
-            marcasEventos(eventos, agoraEv, hist.gpu.length));
-  drawSpark("mj-cpu-spark", hist.cpu, undefined,
-            marcasEventos(eventos, agoraEv, hist.cpu.length));
-  // Cartao Memoria so existe no layout completo: nos outros nem
-  // tenta desenhar (grafico escondido nao gasta tick).
-  if (layoutValido(cfg.modo_jogo_layout) === "completo") {
-    drawSpark("mj-mem-spark", hist.ram, undefined,
-              marcasEventos(eventos, agoraEv, hist.ram.length));
+  // Cargas: com animacao quem desenha e o motor (rolando); sem,
+  // desenho estatico de 1s como antes.
+  if (!animacaoAtiva()) {
+    const agoraEv = Date.now();
+    drawSpark("mj-gpu-spark", hist.gpu, undefined,
+              marcasEventos(eventos, agoraEv, hist.gpu.length));
+    drawSpark("mj-cpu-spark", hist.cpu, undefined,
+              marcasEventos(eventos, agoraEv, hist.cpu.length));
+    // Cartao Memoria so existe no layout completo: nos outros nem
+    // tenta desenhar (grafico escondido nao gasta tick).
+    if (layoutValido(cfg.modo_jogo_layout) === "completo") {
+      drawSpark("mj-mem-spark", hist.ram, undefined,
+                marcasEventos(eventos, agoraEv, hist.ram.length));
+    }
   }
 }
 
@@ -1659,6 +2027,7 @@ function avaliarProtecaoEDescanso(s) {
 $("descanso").addEventListener("click", fecharDescansoManual);
 
 function render(s) {
+  ultimoSnapshotEm = agoraMs();
   registrarEventos(s);
   const g = s.gpu;
   $("gpu-name").textContent = g ? g.name.replace(/^AMD Radeon /, "AMD ") : "GPU";
@@ -1772,10 +2141,11 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.4.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.5.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);
+  atualizarMotorAnimacao();
 }
 
 document.addEventListener("keydown", e => {
@@ -1813,7 +2183,7 @@ const CFG_RELER_CHAVES = ["tema", "modo_jogo", "modo_jogo_layout",
   "protecao_noturna", "noturno_inicio_hora", "noturno_fim_hora",
   "noturno_intensidade_percent", "escurecer_parado",
   "escurecer_parado_minutos", "escurecer_parado_intensidade_percent",
-  "pixel_shift", "descanso", "descanso_minutos"];
+  "pixel_shift", "descanso", "descanso_minutos", "animacoes_fluidas"];
 setInterval(async () => {
   if ($("config").classList.contains("aberto")) return;
   try {
@@ -1837,7 +2207,10 @@ async function tick() {
 }
 setTimeout(tick, 400);
 setInterval(tick, 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+document.addEventListener("visibilitychange", () => {
+  atualizarMotorAnimacao();
+  if (!document.hidden) tick();
+});
 </script>
 </body>
 </html>

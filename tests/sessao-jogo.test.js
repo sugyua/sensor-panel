@@ -57,7 +57,7 @@ ok(/plausiveis >= 30/.test(lib) && /versao >= 0x0002_0005/.test(lib),
 ok(collector.includes("anel_pos_anterior") && collector.includes("registrar_frames"),
    "coletor le so os frames novos do anel a cada segundo");
 ok(html.includes("frame_time_fonte") && html.includes("rtss-anel") &&
-   html.includes("frame time (último frame)") &&
+   html.includes("frame time (mediana)") &&
    html.includes("frame time médio/s"),
    "UI rotula frame real x media do segundo (nunca confunde)");
 ok(html.includes("0,1% LOW") && html.includes("zero_one_percent_low"),
@@ -96,8 +96,8 @@ ok(/\.mj-mem \{[^}]*align-self: stretch;/.test(html),
    "barra na largura do cartao, sem poluir o numero gigante");
 
 // Versao atual na tela (1.3.0 desde o lote B).
-ok(html.includes("Sensor Panel 1.4.0") && !html.includes("Sensor Panel 1.3.0"),
-   "versao 1.4.0 na tela");
+ok(html.includes("Sensor Panel 1.5.0") && !html.includes("Sensor Panel 1.4.0"),
+   "versao 1.5.0 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes da sessao de jogo passaram");

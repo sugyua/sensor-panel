@@ -26,6 +26,7 @@ jobs:
           node tests/sessao-jogo.test.js
           node tests/lote-b.test.js
           node tests/lote-c.test.js
+          node tests/animacoes.test.js
 
       - name: Compilar
         run: |
