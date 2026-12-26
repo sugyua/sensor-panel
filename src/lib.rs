@@ -7,6 +7,7 @@
 
 pub mod alerta;
 pub mod atualizacao;
+pub mod clima;
 pub mod collector;
 pub mod energia;
 pub mod phone;
@@ -110,6 +111,11 @@ pub struct Snapshot {
     pub fps: FpsInfo,
     /// Resumo da ultima sessao de jogo encerrada (1.2.0 item 2).
     pub ultima_sessao: Option<sessao::ResumoSessao>,
+    /// Segundos desde a ultima interacao (teclado/mouse) na sessao
+    /// do Windows, via GetLastInputInfo sem admin (1.4.0 itens 8/10).
+    /// None fora do Windows/sem fonte: protecao por idle e tela de
+    /// descanso simplesmente nao entram, sem chutar tempo parado.
+    pub idle_segundos: Option<u64>,
     pub disks: Vec<DiskInfo>,
     /// Motivos de campos null (fonte fechada, sem permissao etc.).
     pub notes: Vec<String>,
@@ -180,7 +186,8 @@ fn opt_str(v: &Option<String>) -> String {
 /// acrescenta power_total_w, ping_ms e fps{...}; a 1.2.0 acrescenta
 /// campos no fps{...} e ultima_sessao; a 1.3.0 acrescenta
 /// cpu_clock_mhz/cpu_fan_rpm e a comparacao do historico dentro de
-/// ultima_sessao (tudo aditivo, schema continua 3).
+/// ultima_sessao; a 1.4.0 acrescenta idle_segundos (tudo aditivo,
+/// schema continua 3).
 pub fn snapshot_to_json(s: &Snapshot) -> String {
     let disks: Vec<String> = s
         .disks
@@ -262,7 +269,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"idle_segundos\":{},\"disks\":[{}],\"notes\":[{}]}}",
         json_escape(&s.cpu_name),
         s.cpu_percent.clamp(0.0, 100.0),
         s.cpu_cores,
@@ -283,6 +290,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         s.ping_ms.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         fps,
         ultima_sessao,
+        s.idle_segundos.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         disks.join(","),
         notes.join(","),
     )
@@ -706,6 +714,25 @@ pub struct Config {
     /// disco E: sem leitura sem admin" no rodape. Outros avisos
     /// continuam aparecendo.
     pub silenciar_aviso_temp_disco_e: bool,
+    /// 1.4.0 item 8: protecao da telinha. Escurecimento noturno por
+    /// horario (overlay do app, sem mexer no brilho de hardware),
+    /// com pausa no modo jogo (ele joga de madrugada).
+    pub protecao_noturna: bool,
+    pub noturno_inicio_hora: u32,
+    pub noturno_fim_hora: u32,
+    pub noturno_intensidade_percent: u32,
+    /// Escurecer com o PC parado: sem jogo, sem interacao
+    /// (GetLastInputInfo) e carga baixa por X minutos.
+    pub escurecer_parado: bool,
+    pub escurecer_parado_minutos: u32,
+    pub escurecer_parado_intensidade_percent: u32,
+    /// Pixel shift anti burn-in: desloca o conteudo poucos px em
+    /// ciclo lento, dentro da margem que ja existe nas bordas.
+    pub pixel_shift: bool,
+    /// 1.4.0 item 10: tela de descanso fora de jogo (relogio,
+    /// consumo/custo do dia e clima), apos idle fora de jogo.
+    pub descanso: bool,
+    pub descanso_minutos: u32,
 }
 
 impl Default for Config {
@@ -728,6 +755,20 @@ impl Default for Config {
             alerta_topico: String::new(),
             modo_jogo_layout: "3cartoes".into(),
             silenciar_aviso_temp_disco_e: false,
+            // Padroes 1.4.0: noturno 23h-7h leve (25%) e pausado no
+            // modo jogo; parado 5 min a 50%; pixel shift ligado;
+            // descanso apos 10 min parado fora de jogo. Tudo
+            // desligavel nas Configuracoes.
+            protecao_noturna: true,
+            noturno_inicio_hora: 23,
+            noturno_fim_hora: 7,
+            noturno_intensidade_percent: 25,
+            escurecer_parado: true,
+            escurecer_parado_minutos: 5,
+            escurecer_parado_intensidade_percent: 50,
+            pixel_shift: true,
+            descanso: true,
+            descanso_minutos: 10,
         }
     }
 }
@@ -816,12 +857,41 @@ pub fn parse_config(text: &str) -> Config {
             .unwrap_or_else(|| d.modo_jogo_layout.clone()),
         silenciar_aviso_temp_disco_e: cfg_bool(text, "silenciar_aviso_temp_disco_e")
             .unwrap_or(false),
+        protecao_noturna: cfg_bool(text, "protecao_noturna").unwrap_or(d.protecao_noturna),
+        noturno_inicio_hora: cfg_num(text, "noturno_inicio_hora")
+            .map(|v| v as i64)
+            .filter(|v| (0..=23).contains(v))
+            .map(|v| v as u32)
+            .unwrap_or(d.noturno_inicio_hora),
+        noturno_fim_hora: cfg_num(text, "noturno_fim_hora")
+            .map(|v| v as i64)
+            .filter(|v| (0..=23).contains(v))
+            .map(|v| v as u32)
+            .unwrap_or(d.noturno_fim_hora),
+        noturno_intensidade_percent: cfg_num(text, "noturno_intensidade_percent")
+            .map(|v| (v as i64).clamp(0, 70) as u32)
+            .unwrap_or(d.noturno_intensidade_percent),
+        escurecer_parado: cfg_bool(text, "escurecer_parado").unwrap_or(d.escurecer_parado),
+        escurecer_parado_minutos: cfg_num(text, "escurecer_parado_minutos")
+            .map(|v| (v as i64).clamp(1, 120) as u32)
+            .unwrap_or(d.escurecer_parado_minutos),
+        escurecer_parado_intensidade_percent: cfg_num(
+            text,
+            "escurecer_parado_intensidade_percent",
+        )
+        .map(|v| (v as i64).clamp(0, 70) as u32)
+        .unwrap_or(d.escurecer_parado_intensidade_percent),
+        pixel_shift: cfg_bool(text, "pixel_shift").unwrap_or(d.pixel_shift),
+        descanso: cfg_bool(text, "descanso").unwrap_or(d.descanso),
+        descanso_minutos: cfg_num(text, "descanso_minutos")
+            .map(|v| (v as i64).clamp(1, 120) as u32)
+            .unwrap_or(d.descanso_minutos),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -839,6 +909,16 @@ pub fn format_config(c: &Config) -> String {
         json_escape(&c.alerta_topico),
         json_escape(&c.modo_jogo_layout),
         c.silenciar_aviso_temp_disco_e,
+        c.protecao_noturna,
+        c.noturno_inicio_hora,
+        c.noturno_fim_hora,
+        c.noturno_intensidade_percent,
+        c.escurecer_parado,
+        c.escurecer_parado_minutos,
+        c.escurecer_parado_intensidade_percent,
+        c.pixel_shift,
+        c.descanso,
+        c.descanso_minutos,
     )
 }
 
@@ -1055,6 +1135,7 @@ mod tests {
                 ..Default::default()
             },
             ultima_sessao: None,
+            idle_segundos: Some(42),
             disks: vec![DiskInfo {
                 mount: "C:\\".into(),
                 total_bytes: 1_073_741_824_000,
@@ -1074,6 +1155,7 @@ mod tests {
         assert!(j.contains("\"cpu_temperature_c\":null"), "{j}");
         assert!(j.contains("\"cpu_power_w\":45.3"), "{j}");
         assert!(j.contains("\"cpu_clock_mhz\":4650"), "{j}");
+        assert!(j.contains("\"idle_segundos\":42"), "{j}");
         assert!(j.contains("\"cpu_fan_rpm\":null"), "{j}");
         assert!(j.contains("\"usage_percent\":37.0"), "{j}");
         assert!(j.contains("\"vram_used_bytes\":null"), "{j}");
@@ -1216,6 +1298,16 @@ mod tests {
             alerta_topico: "sensor-panel-abc123".into(),
             modo_jogo_layout: "completo".into(),
             silenciar_aviso_temp_disco_e: true,
+            protecao_noturna: false,
+            noturno_inicio_hora: 22,
+            noturno_fim_hora: 6,
+            noturno_intensidade_percent: 40,
+            escurecer_parado: false,
+            escurecer_parado_minutos: 15,
+            escurecer_parado_intensidade_percent: 60,
+            pixel_shift: false,
+            descanso: false,
+            descanso_minutos: 20,
         };
         assert_eq!(parse_config(&format_config(&c)), c);
         // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).
@@ -1229,6 +1321,17 @@ mod tests {
         assert_eq!(e.celular_porta, 8080);
         assert_eq!(e.modo_jogo_layout, "3cartoes");
         assert!(!e.silenciar_aviso_temp_disco_e);
+        // Padroes 1.4.0 e limites dos campos novos.
+        assert!(d.protecao_noturna && d.noturno_inicio_hora == 23 && d.noturno_fim_hora == 7);
+        assert!(d.noturno_intensidade_percent == 25 && d.escurecer_parado);
+        assert!(d.escurecer_parado_minutos == 5 && d.pixel_shift);
+        assert!(d.descanso && d.descanso_minutos == 10);
+        let f = parse_config(
+            "{\"noturno_inicio_hora\": 99, \"noturno_intensidade_percent\": 500, \"descanso_minutos\": 0}",
+        );
+        assert_eq!(f.noturno_inicio_hora, 23);
+        assert_eq!(f.noturno_intensidade_percent, 70);
+        assert_eq!(f.descanso_minutos, 1);
     }
 
     #[test]
@@ -1256,6 +1359,7 @@ mod tests {
             ping_ms: None,
             fps: FpsInfo { fps: Some(144.0), ..Default::default() },
             ultima_sessao: None,
+            idle_segundos: None,
             disks: vec![],
             notes: vec![],
         };

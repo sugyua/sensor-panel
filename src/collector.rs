@@ -616,6 +616,7 @@ impl Collector {
             ping_ms,
             fps,
             ultima_sessao: self.ultima_sessao.clone(),
+            idle_segundos: win::idle_segundos(),
             disks: list,
             notes,
         }

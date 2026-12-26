@@ -25,6 +25,7 @@ jobs:
           node tests/checagem-horaria.test.js
           node tests/sessao-jogo.test.js
           node tests/lote-b.test.js
+          node tests/lote-c.test.js
 
       - name: Compilar
         run: |

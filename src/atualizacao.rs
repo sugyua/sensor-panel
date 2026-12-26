@@ -121,15 +121,31 @@ pub fn parse_release(text: &str) -> Option<ReleaseInfo> {
 }
 
 fn curl() -> Command {
+    curl_com_timeout(60)
+}
+
+fn curl_com_timeout(segundos: u32) -> Command {
     // curl.exe vem no Windows 10/11; no Linux de teste e "curl".
     let mut c = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
-    c.args(["-fsSL", "--max-time", "60", "-A", concat!("SensorPanel/", env!("CARGO_PKG_VERSION"))]);
+    c.args([
+        "-fsSL",
+        "--max-time",
+        &segundos.to_string(),
+        "-A",
+        concat!("SensorPanel/", env!("CARGO_PKG_VERSION")),
+    ]);
     c
 }
 
 /// GET simples devolvendo o corpo como texto.
 pub fn http_get_text(url: &str) -> Result<String, String> {
-    let out = curl()
+    http_get_text_com_timeout(url, 60)
+}
+
+/// GET com teto proprio (clima da tela de descanso usa 10s para
+/// nao segurar a interface se a rede estiver lenta/fora).
+pub fn http_get_text_com_timeout(url: &str, segundos: u32) -> Result<String, String> {
+    let out = curl_com_timeout(segundos)
         .arg(url)
         .output()
         .map_err(|e| format!("curl nao rodou: {e}"))?;

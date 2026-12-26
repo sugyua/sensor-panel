@@ -5,10 +5,20 @@
 //! o QR code leva so a URL, nunca a senha.
 //!
 //! HTTP minimo feito a mao com std (sem crate de servidor):
-//!   GET  /       pagina (login ou painel, conforme a sessao)
-//!   POST /login  campo "senha" -> cookie de sessao aleatorio
-//!   GET  /api    JSON do snapshot (401 sem sessao)
-//!   GET  /sair   encerra a sessao
+//!   GET  /            pagina (login ou painel, conforme a sessao)
+//!   POST /login       campo "senha" -> cookie de sessao aleatorio
+//!   GET  /api         JSON do snapshot (401 sem sessao)
+//!   GET  /api/controle estado seguro do controle (1.4.0 item 9)
+//!   GET  /api/resumo  ultima sessao + historico (1.4.0 item 9)
+//!   POST /api/acao    acao da LISTA BRANCA (1.4.0 item 9)
+//!   GET  /sair        encerra a sessao
+//!
+//! Controle pelo celular (1.4.0 item 9): SOMENTE estas acoes, com
+//! sessao autenticada: ligar/desligar o modo jogo, trocar o layout
+//! do modo jogo, trocar o tema e disparar a verificacao de
+//! atualizacao (so verificar; baixar/aplicar continua clique no
+//! PC). Nada de comando arbitrario e nada de config sensivel na
+//! resposta: senha do celular e topico ntfy nunca saem daqui.
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -18,6 +28,39 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub type SnapshotProvider = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// Acao permitida pelo celular (lista branca do item 9). Qualquer
+/// outra coisa no POST /api/acao e recusada com 400.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AcaoCelular {
+    ModoJogo(bool),
+    Layout(String),
+    Tema(String),
+    VerificarAtualizacao,
+}
+
+/// Executa a acao no painel e devolve o JSON de estado seguro
+/// (modo/layout/tema/versao; nunca senha nem topico ntfy).
+pub type AcaoProvider = Arc<dyn Fn(AcaoCelular) -> String + Send + Sync>;
+
+/// Traduz o corpo do POST para a lista branca. Valor fora das
+/// opcoes conhecidas = None (recusado), nunca repassado adiante.
+pub fn parse_acao(body: &str) -> Option<AcaoCelular> {
+    let acao = form_field(body, "acao")?;
+    let valor = form_field(body, "valor").unwrap_or_default();
+    match (acao.as_str(), valor.as_str()) {
+        ("modo_jogo", "ligar") => Some(AcaoCelular::ModoJogo(true)),
+        ("modo_jogo", "desligar") => Some(AcaoCelular::ModoJogo(false)),
+        ("layout", v @ ("3cartoes" | "fps" | "fps-gpu" | "completo")) => {
+            Some(AcaoCelular::Layout(v.to_string()))
+        }
+        ("tema", v @ ("escuro" | "claro" | "daltonico")) => {
+            Some(AcaoCelular::Tema(v.to_string()))
+        }
+        ("verificar_atualizacao", _) => Some(AcaoCelular::VerificarAtualizacao),
+        _ => None,
+    }
+}
 
 pub struct PhoneServer {
     pub port: u16,
@@ -35,6 +78,9 @@ impl PhoneServer {
         password: String,
         tarifa_kwh: f64,
         provider: SnapshotProvider,
+        controle: SnapshotProvider,
+        resumo: SnapshotProvider,
+        acao: AcaoProvider,
     ) -> Result<PhoneServer, String> {
         if password.is_empty() {
             return Err("defina uma senha do celular antes de ligar".into());
@@ -48,7 +94,10 @@ impl PhoneServer {
                     let stop = Arc::new(AtomicBool::new(false));
                     let stop_thread = stop.clone();
                     let join = std::thread::spawn(move || {
-                        serve(listener, password, tarifa_kwh, provider, stop_thread)
+                        serve(
+                            listener, password, tarifa_kwh, provider, controle, resumo, acao,
+                            stop_thread,
+                        )
                     });
                     return Ok(PhoneServer { port: actual, stop, join: Some(join) });
                 }
@@ -187,7 +236,7 @@ h1{{font-size:20px;margin:0 0 4px}}.sub{{color:#8b96ab;font-size:13px;margin-bot
 .card{{background:#151a24;border:1px solid #232b3a;border-radius:12px;padding:14px}}\
 .k{{color:#8b96ab;font-size:11px;letter-spacing:.12em;text-transform:uppercase}}\
 .v{{font-size:28px;font-weight:800;margin-top:4px}}.v small{{font-size:14px;color:#8b96ab}}\
-a{{color:#60a5fa}}</style></head><body><h1>Sensor Panel</h1>\
+a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ctl button,.ctl select{{padding:10px 12px;border-radius:8px;border:1px solid #2c3648;background:#0d1017;color:#e8edf5;font-size:15px}}.ctl button{{background:#2563eb;border:0;font-weight:700}}#controle-status{{color:#8b96ab;font-size:13px;margin-top:10px}}#resumo{{white-space:pre-line;font-size:15px;line-height:1.5;margin-top:6px}}</style></head><body><h1>Sensor Panel</h1>\
 <div class='sub' id='sub'>atualizando a cada 2s · <a href='/sair'>sair</a></div>\
 <div class='grid'>\
 <div class='card'><div class='k'>GPU</div><div class='v' id='gpu'>--</div></div>\
@@ -195,7 +244,7 @@ a{{color:#60a5fa}}</style></head><body><h1>Sensor Panel</h1>\
 <div class='card'><div class='k'>FPS</div><div class='v' id='fps'>--</div></div>\
 <div class='card'><div class='k'>Memória</div><div class='v' id='ram'>--</div></div>\
 <div class='card'><div class='k'>Consumo (soma parcial)</div><div class='v' id='w'>--</div></div>\
-<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div>\
+<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
 </div><script>const tarifa={tarifa_kwh};\
 const n=(v,d=0)=>v==null?'--':Number(v).toLocaleString('pt-BR',{{minimumFractionDigits:d,maximumFractionDigits:d}});\
 async function tick(){{try{{const r=await fetch('/api');if(r.status===401){{location.reload();return;}}\
@@ -207,7 +256,7 @@ ram.innerHTML=n(s.ram_used_percent)+'% <small>'+n(s.ram_used_gib,1)+' GB</small>
 w.innerHTML=s.power_total_w==null?'--':n(s.power_total_w)+' W <small>R$ '+n(s.power_total_w/1000*tarifa,2)+'/h</small>';\
 ping.innerHTML=s.ping_ms==null?'--':n(s.ping_ms)+' <small>ms</small>';\
 sub.firstChild.textContent='atualizado '+new Date().toLocaleTimeString('pt-BR')+' · ';\
-}}catch(e){{}}}}tick();setInterval(tick,2000);</script></body></html>"
+}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;el('controle-status').textContent='Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}carregarControle();carregarResumo();</script></body></html>"
     )
 }
 
@@ -216,6 +265,9 @@ fn handle(
     password: &str,
     tarifa_kwh: f64,
     provider: &SnapshotProvider,
+    controle: &SnapshotProvider,
+    resumo: &SnapshotProvider,
+    acao: &AcaoProvider,
     sessions: &Arc<Mutex<HashSet<String>>>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -300,6 +352,41 @@ fn handle(
                 respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
             }
         }
+        // Controle pelo celular (item 9): tudo exige sessao; a
+        // acao so executa se estiver na lista branca (parse_acao).
+        ("GET", "/api/controle") => {
+            if authed {
+                respond(&mut stream, "200 OK", "application/json; charset=utf-8", &controle(), "");
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
+        ("GET", "/api/resumo") => {
+            if authed {
+                respond(&mut stream, "200 OK", "application/json; charset=utf-8", &resumo(), "");
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
+        ("POST", "/api/acao") => {
+            if !authed {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            } else {
+                match parse_acao(body) {
+                    Some(acao_permitida) => {
+                        let estado = acao(acao_permitida);
+                        respond(&mut stream, "200 OK", "application/json; charset=utf-8", &estado, "");
+                    }
+                    None => respond(
+                        &mut stream,
+                        "400 Bad Request",
+                        "application/json",
+                        "{\"erro\":\"acao nao permitida\"}",
+                        "",
+                    ),
+                }
+            }
+        }
         ("GET", "/") => {
             if authed {
                 respond(&mut stream, "200 OK", "text/html; charset=utf-8", &panel_page(tarifa_kwh), "");
@@ -316,6 +403,9 @@ fn serve(
     password: String,
     tarifa_kwh: f64,
     provider: SnapshotProvider,
+    controle: SnapshotProvider,
+    resumo: SnapshotProvider,
+    acao: AcaoProvider,
     stop: Arc<AtomicBool>,
 ) {
     let sessions = Arc::new(Mutex::new(HashSet::new()));
@@ -324,8 +414,16 @@ fn serve(
             Ok((stream, _)) => {
                 let password = password.clone();
                 let provider = provider.clone();
+                let controle = controle.clone();
+                let resumo = resumo.clone();
+                let acao = acao.clone();
                 let sessions = sessions.clone();
-                std::thread::spawn(move || handle(stream, &password, tarifa_kwh, &provider, &sessions));
+                std::thread::spawn(move || {
+                    handle(
+                        stream, &password, tarifa_kwh, &provider, &controle, &resumo, &acao,
+                        &sessions,
+                    )
+                });
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(80));
@@ -349,10 +447,45 @@ mod tests {
         out
     }
 
+    fn providers_teste(
+        acoes: Arc<Mutex<Vec<AcaoCelular>>>,
+    ) -> (SnapshotProvider, SnapshotProvider, SnapshotProvider, AcaoProvider) {
+        let provider: SnapshotProvider = Arc::new(|| "{\"schema\":3}".to_string());
+        let controle: SnapshotProvider = Arc::new(|| {
+            "{\"modo_jogo\":true,\"layout\":\"3cartoes\",\"tema\":\"escuro\",\"versao\":\"1.4.0\",\"verificando_atualizacao\":false,\"atualizacao_disponivel\":null}"
+                .to_string()
+        });
+        let resumo: SnapshotProvider =
+            Arc::new(|| "{\"ultima_sessao\":null,\"historico\":null}".to_string());
+        let acao: AcaoProvider = Arc::new(move |a| {
+            acoes.lock().unwrap().push(a);
+            "{\"modo_jogo\":false,\"layout\":\"fps\",\"tema\":\"claro\",\"versao\":\"1.4.0\",\"verificando_atualizacao\":false,\"atualizacao_disponivel\":null}"
+                .to_string()
+        });
+        (provider, controle, resumo, acao)
+    }
+
+    fn login(port: u16) -> String {
+        let body = "senha=senha-teste";
+        let r = http(
+            port,
+            &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+        );
+        r.split("sessao=")
+            .nth(1)
+            .and_then(|s| s.split(';').next())
+            .expect("cookie de sessao")
+            .to_string()
+    }
+
     #[test]
     fn servidor_exige_senha_e_serve_com_sessao() {
-        let provider: SnapshotProvider = Arc::new(|| "{\"schema\":3}".to_string());
-        let server = PhoneServer::start("127.0.0.1", 0, "senha-teste".into(), 0.90, provider).unwrap();
+        let acoes = Arc::new(Mutex::new(Vec::new()));
+        let (provider, controle, resumo, acao) = providers_teste(acoes);
+        let server = PhoneServer::start(
+            "127.0.0.1", 0, "senha-teste".into(), 1.2298, provider, controle, resumo, acao,
+        )
+        .unwrap();
         let port = server.port;
         // Sem sessao: / mostra login, /api nega.
         let r = http(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
@@ -389,8 +522,99 @@ mod tests {
 
     #[test]
     fn sem_senha_nao_liga() {
-        let provider: SnapshotProvider = Arc::new(|| "{}".to_string());
-        assert!(PhoneServer::start("127.0.0.1", 0, String::new(), 0.90, provider).is_err());
+        let acoes = Arc::new(Mutex::new(Vec::new()));
+        let (provider, controle, resumo, acao) = providers_teste(acoes);
+        assert!(PhoneServer::start(
+            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, acao
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn lista_branca_de_acoes() {
+        assert_eq!(parse_acao("acao=modo_jogo&valor=ligar"), Some(AcaoCelular::ModoJogo(true)));
+        assert_eq!(
+            parse_acao("acao=modo_jogo&valor=desligar"),
+            Some(AcaoCelular::ModoJogo(false))
+        );
+        assert_eq!(
+            parse_acao("acao=layout&valor=completo"),
+            Some(AcaoCelular::Layout("completo".into()))
+        );
+        assert_eq!(
+            parse_acao("acao=tema&valor=daltonico"),
+            Some(AcaoCelular::Tema("daltonico".into()))
+        );
+        assert_eq!(
+            parse_acao("acao=verificar_atualizacao"),
+            Some(AcaoCelular::VerificarAtualizacao)
+        );
+        // Fora da lista branca: recusado, nunca repassado.
+        for corpo in [
+            "acao=layout&valor=banana",
+            "acao=tema&valor=roxo",
+            "acao=modo_jogo&valor=talvez",
+            "acao=aplicar_atualizacao",
+            "acao=executar&valor=calc.exe",
+            "acao=config&valor=celular_senha",
+            "valor=ligar",
+            "",
+        ] {
+            assert_eq!(parse_acao(corpo), None, "{corpo}");
+        }
+    }
+
+    #[test]
+    fn controle_exige_sessao_e_nao_vaza_segredo() {
+        let acoes = Arc::new(Mutex::new(Vec::new()));
+        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let server = PhoneServer::start(
+            "127.0.0.1", 0, "senha-teste".into(), 1.2298, provider, controle, resumo, acao,
+        )
+        .unwrap();
+        let port = server.port;
+        // Sem sessao: controle, resumo e acao recusados (401) e
+        // nenhuma acao executada.
+        for req in [
+            "GET /api/controle HTTP/1.1\r\nHost: x\r\n\r\n".to_string(),
+            "GET /api/resumo HTTP/1.1\r\nHost: x\r\n\r\n".to_string(),
+        ] {
+            let r = http(port, &req);
+            assert!(r.contains("401"), "{r}");
+        }
+        let body = "acao=tema&valor=claro";
+        let r = http(
+            port,
+            &format!("POST /api/acao HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+        );
+        assert!(r.contains("401"), "{r}");
+        assert!(acoes.lock().unwrap().is_empty());
+        // Com sessao: acao da lista branca executa uma vez; fora
+        // da lista, 400 e nada executa.
+        let token = login(port);
+        let post = |corpo: &str| {
+            http(
+                port,
+                &format!("POST /api/acao HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{corpo}", corpo.len()),
+            )
+        };
+        let r = post("acao=layout&valor=fps");
+        assert!(r.contains("200") && r.contains("\"layout\":\"fps\""), "{r}");
+        assert!(!r.contains("senha-teste") && !r.contains("topico"), "{r}");
+        let r = post("acao=executar&valor=calc.exe");
+        assert!(r.contains("400"), "{r}");
+        assert_eq!(
+            *acoes.lock().unwrap(),
+            vec![AcaoCelular::Layout("fps".to_string())]
+        );
+        // Resumo com sessao; pagina do painel tem o controle.
+        let r = http(port, &format!("GET /api/resumo HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
+        assert!(r.contains("200") && r.contains("ultima_sessao"), "{r}");
+        let r = http(port, &format!("GET / HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
+        assert!(r.contains("Controle do painel") && r.contains("Verificar atualização"), "{r}");
+        assert!(!r.contains("senha-teste"), "senha nunca na pagina");
+        assert!(r.contains(r"join('\n')"), "JS do resumo sem quebra literal");
+        server.stop();
     }
 
     #[test]

@@ -437,6 +437,45 @@
     body[data-mj-layout="completo"] .mj-sub { font-size: .92rem; }
     body[data-mj-layout="completo"] .mj-spark { min-height: .5rem; }
   }
+  /* 1.4.0 item 8: protecao da telinha. Overlay de escurecimento
+     do app (nao mexe no brilho de hardware): acima dos cartoes e
+     do descanso, abaixo das Configuracoes/resumo/botoes. */
+  #escurecimento {
+    position: fixed; inset: 0; z-index: 19; background: #000;
+    opacity: 0; pointer-events: none; transition: opacity 1.2s ease;
+  }
+  /* 1.4.0 item 10: tela de descanso fora de jogo. Nunca por cima
+     do modo jogo (quem decide e descansoDeveMostrar) e sai com
+     jogo ou interacao. */
+  #descanso {
+    position: fixed; inset: 0; z-index: 18; display: none;
+    background: var(--bg); color: var(--text);
+    align-items: center; justify-content: center; text-align: center;
+  }
+  #descanso.aberto { display: flex; }
+  #descanso-conteudo { padding: 1rem; max-width: 96vw; }
+  #descanso-relogio {
+    font-size: 7.2rem; font-weight: 800; line-height: 1;
+    font-variant-numeric: tabular-nums; letter-spacing: .01em;
+  }
+  #descanso-data { font-size: 1.35rem; color: var(--muted); margin-top: .4rem; }
+  #descanso-clima { font-size: 1.6rem; font-weight: 700; margin-top: 1.1rem;
+                    font-variant-numeric: tabular-nums; }
+  #descanso-clima small { color: var(--muted); font-weight: 600; font-size: 1.05rem; }
+  #descanso-consumo { font-size: 1.25rem; margin-top: .55rem;
+                      font-variant-numeric: tabular-nums; }
+  #descanso-consumo small { color: var(--muted); }
+  @media (max-height: 540px) {
+    #descanso-relogio { font-size: 6.2rem; }
+    #descanso-data { font-size: 1.15rem; margin-top: .2rem; }
+    #descanso-clima { font-size: 1.35rem; margin-top: .7rem; }
+    #descanso-consumo { font-size: 1.1rem; margin-top: .35rem; }
+  }
+  @media (max-width: 760px), (max-aspect-ratio: 3/4) {
+    #descanso-relogio { font-size: 4.6rem; }
+    #descanso-clima { font-size: 1.15rem; }
+    #descanso-consumo { font-size: 1rem; }
+  }
 </style>
 </head>
 <body>
@@ -445,7 +484,7 @@
   <button id="btn-fs" title="Alternar tela cheia (Esc ou F11)">⛶</button>
   <button id="btn-close" title="Ocultar (fica na bandeja do sistema)">✕</button>
 </div>
-<main>
+<main id="principal">
   <section class="card gpu" id="card-gpu">
     <h2 id="gpu-name">GPU</h2>
     <div class="big-row">
@@ -575,8 +614,17 @@
     <p class="dica" id="rs-dica">Clique ou aperte uma tecla para fechar · fecha sozinho em 30s</p>
   </div>
 </div>
-<footer>
-  <span id="foot-left">Sensor Panel 1.3.0 · Rust</span>
+<div id="descanso" title="Tela de descanso: mexa no mouse/teclado ou abra um jogo para sair">
+  <div id="descanso-conteudo">
+    <div id="descanso-relogio">--:--</div>
+    <div id="descanso-data">--</div>
+    <div id="descanso-clima" style="display:none"></div>
+    <div id="descanso-consumo" style="display:none"></div>
+  </div>
+</div>
+<div id="escurecimento"></div>
+<footer id="rodape">
+  <span id="foot-left">Sensor Panel 1.4.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -622,9 +670,40 @@
       <input type="checkbox" id="cfg-silenciar-disco-e"></label>
     <label>Checar atualização ao abrir
       <input type="checkbox" id="cfg-update-auto"></label>
+    <div class="secao">Proteção da telinha e tela de descanso</div>
+    <label>Escurecimento noturno
+      <input type="checkbox" id="cfg-noturno"></label>
+    <label>Noturno: começa às (hora)
+      <input type="number" id="cfg-noturno-inicio" min="0" max="23" step="1"></label>
+    <label>Noturno: termina às (hora)
+      <input type="number" id="cfg-noturno-fim" min="0" max="23" step="1"></label>
+    <label>Noturno: intensidade (%)
+      <input type="number" id="cfg-noturno-intensidade" min="0" max="70" step="5"></label>
+    <label>Escurecer com o PC parado
+      <input type="checkbox" id="cfg-parado"></label>
+    <label>Parado: depois de (minutos)
+      <input type="number" id="cfg-parado-minutos" min="1" max="120" step="1"></label>
+    <label>Parado: intensidade (%)
+      <input type="number" id="cfg-parado-intensidade" min="0" max="70" step="5"></label>
+    <label>Pixel shift anti burn-in (desloca poucos px)
+      <input type="checkbox" id="cfg-pixel-shift"></label>
+    <label>Tela de descanso fora de jogo
+      <input type="checkbox" id="cfg-descanso"></label>
+    <label>Descanso: depois de (minutos parado)
+      <input type="number" id="cfg-descanso-minutos" min="1" max="120" step="1"></label>
+    <p class="dica">Padrões: noturno das 23h às 7h com 25% (leve, e
+      pausa sozinho no modo jogo para não atrapalhar a madrugada);
+      parado escurece 50% após 5 min sem jogo, sem teclado/mouse e
+      com carga baixa; pixel shift desloca o conteúdo até 2 px em
+      ciclo de 1 min, sem cortar nada nas bordas. A tela de descanso
+      (relógio, consumo/custo do dia e clima da Penha Circular via
+      Open-Meteo, coordenadas aproximadas do bairro, cache de
+      30 min) entra após 10 min parado fora de jogo, nunca por cima
+      do modo jogo, e sai com jogo ou interação. Sem internet, o
+      clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.3.0.</span>
+      <span id="update-status">Versão atual 1.4.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -929,6 +1008,63 @@ function filtrarNotas(notas, silenciarDiscoE) {
   }
   return out;
 }
+// ---- 1.4.0 lote C: protecao da telinha, celular, descanso ----
+// Horario noturno com virada de meia-noite (ex.: 23h-7h). Inicio
+// igual ao fim = janela vazia (nao escurece o dia inteiro).
+function dentroDoHorarioNoturno(hora, inicio, fim) {
+  if (inicio === fim) return false;
+  if (inicio < fim) return hora >= inicio && hora < fim;
+  return hora >= inicio || hora < fim;
+}
+// Intensidade do escurecimento (0-70%): o maior entre noturno e
+// parado. Pausa total no modo jogo (ele joga de madrugada) e com
+// as Configuracoes abertas. Parado exige fonte de idle de verdade
+// (idleSegundos do GetLastInputInfo; null = nao escurece no chute)
+// e carga baixa (CPU e GPU abaixo de 25%).
+function intensidadeEscurecimento(cfg, hora, jogando, idleSegundos, cargaBaixa, configAberta, descansoAberto) {
+  if (jogando || configAberta) return 0;
+  let intensidade = 0;
+  if (cfg.protecao_noturna &&
+      dentroDoHorarioNoturno(hora, cfg.noturno_inicio_hora, cfg.noturno_fim_hora)) {
+    intensidade = Math.max(intensidade, cfg.noturno_intensidade_percent || 0);
+  }
+  // Com o descanso aberto, o escurecimento de parado nao entra:
+  // o descanso ja e uma tela minima e escura (e o pixel shift
+  // continua movendo o relogio). O noturno leve continua valendo.
+  if (!descansoAberto && cfg.escurecer_parado && idleSegundos != null && cargaBaixa &&
+      idleSegundos >= (cfg.escurecer_parado_minutos || 5) * 60) {
+    intensidade = Math.max(intensidade, cfg.escurecer_parado_intensidade_percent || 0);
+  }
+  return Math.min(70, Math.max(0, intensidade));
+}
+// Pixel shift anti burn-in: 8 posicoes em volta do centro, no
+// maximo 2 px, trocando a cada minuto. O conteudo ja tem margem
+// maior que isso nas bordas, entao nada corta.
+const PIXEL_SHIFT_POSICOES = [[0,0],[2,0],[2,2],[0,2],[-2,2],[-2,0],[-2,-2],[0,-2]];
+function pixelShiftPosicao(agoraSegundos) {
+  const i = Math.floor(agoraSegundos / 60) % PIXEL_SHIFT_POSICOES.length;
+  return PIXEL_SHIFT_POSICOES[(i + PIXEL_SHIFT_POSICOES.length) % PIXEL_SHIFT_POSICOES.length];
+}
+// Tela de descanso: so fora de jogo, com idle de verdade, e nunca
+// por cima das Configuracoes nem do resumo da sessao.
+function descansoDeveMostrar(cfg, jogando, idleSegundos, configAberta, resumoAberto) {
+  return !!(cfg.descanso && !jogando && idleSegundos != null &&
+    idleSegundos >= (cfg.descanso_minutos || 10) * 60 &&
+    !configAberta && !resumoAberto);
+}
+// Linha do clima do descanso. Sem clima (offline/cache velho) =
+// "" e a linha some: nunca numero inventado.
+function textoClima(clima) {
+  if (!clima || clima.temperatura_c == null) return "";
+  let texto = num(clima.temperatura_c) + "°C";
+  if (clima.descricao) texto += " · " + clima.descricao;
+  const extras = [];
+  if (clima.sensacao_c != null) extras.push("sensação " + num(clima.sensacao_c) + "°C");
+  if (clima.umidade_percent != null) extras.push("umidade " + num(clima.umidade_percent) + "%");
+  if (extras.length) texto += " <small>(" + extras.join(" · ") + ")</small>";
+  texto += " <small>· Penha Circular</small>";
+  return texto;
+}
 function frametimeMs(fps) {
   return fps != null && fps > 0 ? 1000 / fps : null;
 }
@@ -1072,13 +1208,35 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            iniciar_com_windows: false, atalho_oficial: false,
            modo_jogo: true, atualizacao_automatica: true,
            alerta_celular_ligado: false, alerta_topico: "",
-           modo_jogo_layout: "3cartoes", silenciar_aviso_temp_disco_e: false};
+           modo_jogo_layout: "3cartoes", silenciar_aviso_temp_disco_e: false,
+           protecao_noturna: true, noturno_inicio_hora: 23, noturno_fim_hora: 7,
+           noturno_intensidade_percent: 25, escurecer_parado: true,
+           escurecer_parado_minutos: 5, escurecer_parado_intensidade_percent: 50,
+           pixel_shift: true, descanso: true, descanso_minutos: 10};
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
   document.body.dataset.mjLayout = layoutValido(cfg.modo_jogo_layout);
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
+  aplicarPixelShift();
 }
+// Pixel shift (item 8): desloca os blocos principais ate 2 px,
+// trocando a cada minuto; desligado volta para o lugar. So escreve
+// no DOM quando a posicao muda (performance 1.1.2).
+let _shiftAtual = null;
+function aplicarPixelShift() {
+  const pos = cfg.pixel_shift !== false
+    ? pixelShiftPosicao(Date.now() / 1000) : [0, 0];
+  const transform = pos[0] || pos[1]
+    ? "translate(" + pos[0] + "px," + pos[1] + "px)" : "";
+  if (transform === _shiftAtual) return;
+  _shiftAtual = transform;
+  for (const id of ["principal", "modo-jogo", "rodape", "descanso-conteudo"]) {
+    const el = $(id);
+    if (el) el.style.transform = transform;
+  }
+}
+setInterval(aplicarPixelShift, 1000);
 async function carregarCfg() {
   try { cfg = Object.assign(cfg, JSON.parse(await invoke("get_config"))); } catch (e) {}
   aplicarCfg();
@@ -1097,6 +1255,16 @@ function preencherCfg() {
   $("cfg-silenciar-disco-e").checked = !!cfg.silenciar_aviso_temp_disco_e;
   $("cfg-update-auto").checked = cfg.atualizacao_automatica !== false;
   $("cfg-alerta").checked = !!cfg.alerta_celular_ligado;
+  $("cfg-noturno").checked = cfg.protecao_noturna !== false;
+  $("cfg-noturno-inicio").value = cfg.noturno_inicio_hora;
+  $("cfg-noturno-fim").value = cfg.noturno_fim_hora;
+  $("cfg-noturno-intensidade").value = cfg.noturno_intensidade_percent;
+  $("cfg-parado").checked = cfg.escurecer_parado !== false;
+  $("cfg-parado-minutos").value = cfg.escurecer_parado_minutos;
+  $("cfg-parado-intensidade").value = cfg.escurecer_parado_intensidade_percent;
+  $("cfg-pixel-shift").checked = cfg.pixel_shift !== false;
+  $("cfg-descanso").checked = cfg.descanso !== false;
+  $("cfg-descanso-minutos").value = cfg.descanso_minutos;
   $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
   $("cfg-atalho").checked = !!cfg.atalho_oficial;
 }
@@ -1142,6 +1310,16 @@ async function salvarCfg() {
     silenciar_aviso_temp_disco_e: $("cfg-silenciar-disco-e").checked,
     atualizacao_automatica: $("cfg-update-auto").checked,
     alerta_celular_ligado: $("cfg-alerta").checked,
+    protecao_noturna: $("cfg-noturno").checked,
+    noturno_inicio_hora: parseInt($("cfg-noturno-inicio").value, 10),
+    noturno_fim_hora: parseInt($("cfg-noturno-fim").value, 10),
+    noturno_intensidade_percent: parseInt($("cfg-noturno-intensidade").value, 10),
+    escurecer_parado: $("cfg-parado").checked,
+    escurecer_parado_minutos: parseInt($("cfg-parado-minutos").value, 10),
+    escurecer_parado_intensidade_percent: parseInt($("cfg-parado-intensidade").value, 10),
+    pixel_shift: $("cfg-pixel-shift").checked,
+    descanso: $("cfg-descanso").checked,
+    descanso_minutos: parseInt($("cfg-descanso-minutos").value, 10),
   });
   try {
     await invoke("save_config", {text: JSON.stringify(cfg)});
@@ -1408,6 +1586,78 @@ function avaliarResumo(s, jogando) {
 }
 $("resumo-sessao").addEventListener("click", fecharResumo);
 
+// ---- Protecao da telinha + tela de descanso (1.4.0 itens 8/10) ----
+let _dimAtual = -1, _descansoAberto = false, _descansoSuprimidoAte = 0;
+let _climaVisivel = null, _consumoVisivel = null, _ultimaBuscaClima = 0;
+async function buscarClimaDescanso() {
+  _ultimaBuscaClima = Date.now();
+  try {
+    const clima = JSON.parse(await invoke("get_clima"));
+    const texto = textoClima(clima);
+    const el = $("descanso-clima");
+    el.innerHTML = texto;
+    const visivel = !!texto;
+    if (visivel !== _climaVisivel) {
+      _climaVisivel = visivel;
+      el.style.display = visivel ? "block" : "none";
+    }
+  } catch (e) { /* sem clima: a linha some, o resto continua */ }
+}
+function fecharDescansoManual() {
+  // Clique/tecla na telinha sai na hora e nao volta por 1 min
+  // (a interacao tambem zera o idle do Windows).
+  _descansoSuprimidoAte = Date.now() + 60000;
+  if (_descansoAberto) {
+    _descansoAberto = false;
+    $("descanso").classList.remove("aberto");
+  }
+}
+function avaliarProtecaoEDescanso(s) {
+  const f = s.fps || {};
+  const jogando = !!(f.game_name && f.fps != null && f.fps >= 15);
+  const idle = s.idle_segundos != null ? s.idle_segundos : null;
+  const cargaBaixa = (s.cpu_percent == null || s.cpu_percent < 25) &&
+    (!s.gpu || s.gpu.usage_percent == null || s.gpu.usage_percent < 25);
+  const configAberta = $("config").classList.contains("aberto");
+  const mostrar = descansoDeveMostrar(
+    cfg, jogando, idle, configAberta,
+    $("resumo-sessao").classList.contains("aberto")) &&
+    Date.now() > _descansoSuprimidoAte;
+  const intensidade = intensidadeEscurecimento(
+    cfg, new Date().getHours(), jogando, idle, cargaBaixa, configAberta, mostrar);
+  if (intensidade !== _dimAtual) {
+    _dimAtual = intensidade;
+    $("escurecimento").style.opacity = String(intensidade / 100);
+  }
+  if (mostrar !== _descansoAberto) {
+    _descansoAberto = mostrar;
+    $("descanso").classList.toggle("aberto", mostrar);
+    if (mostrar) _ultimaBuscaClima = 0; // busca o clima ao entrar
+  }
+  if (!mostrar) return;
+  const agora = new Date();
+  $("descanso-relogio").textContent =
+    agora.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+  const d = agora.toLocaleDateString("pt-BR",
+    {weekday: "long", day: "numeric", month: "long"});
+  $("descanso-data").textContent = d.charAt(0).toUpperCase() + d.slice(1);
+  const en = s.energia;
+  const consumoEl = $("descanso-consumo");
+  if (en) {
+    consumoEl.innerHTML = "Hoje: <b>R$ " + num(en.hoje_kwh * cfg.tarifa_kwh, 2) +
+      "</b> <small>(" + num(en.hoje_kwh, 3) +
+      " kWh · soma CPU+GPU, não é a tomada)</small>";
+    if (_consumoVisivel !== true) { _consumoVisivel = true; consumoEl.style.display = "block"; }
+  } else if (_consumoVisivel !== false) {
+    _consumoVisivel = false;
+    consumoEl.style.display = "none";
+  }
+  // Clima: pede ao entrar e de minuto em minuto enquanto visivel;
+  // o cache de 30 min (e o de falha) fica no Rust.
+  if (Date.now() - _ultimaBuscaClima >= 60000) buscarClimaDescanso();
+}
+$("descanso").addEventListener("click", fecharDescansoManual);
+
 function render(s) {
   registrarEventos(s);
   const g = s.gpu;
@@ -1522,15 +1772,20 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.3.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.4.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
+  avaliarProtecaoEDescanso(s);
 }
 
 document.addEventListener("keydown", e => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if (!digitando && $("resumo-sessao").classList.contains("aberto")) {
     fecharResumo();
+    return;
+  }
+  if (!digitando && _descansoAberto && e.key !== "c" && e.key !== "C") {
+    fecharDescansoManual();
     return;
   }
   if (e.key === "Escape" && $("config").classList.contains("aberto")) {
@@ -1550,6 +1805,23 @@ $("btn-close").addEventListener("click", () => invoke("close_app"));
 if (window.__TAURI__ && window.__TAURI__.event) {
   window.__TAURI__.event.listen("abrir-config", () => abrirCfg());
 }
+
+// Controle pelo celular (item 9) grava a config pelo Rust: reler
+// de 5 em 5s e aplicar se tema/layout/modo/protecao mudaram.
+// Com as Configuracoes abertas nao mexe (ele esta editando).
+const CFG_RELER_CHAVES = ["tema", "modo_jogo", "modo_jogo_layout",
+  "protecao_noturna", "noturno_inicio_hora", "noturno_fim_hora",
+  "noturno_intensidade_percent", "escurecer_parado",
+  "escurecer_parado_minutos", "escurecer_parado_intensidade_percent",
+  "pixel_shift", "descanso", "descanso_minutos"];
+setInterval(async () => {
+  if ($("config").classList.contains("aberto")) return;
+  try {
+    const novo = JSON.parse(await invoke("get_config"));
+    const mudou = CFG_RELER_CHAVES.some(k => novo[k] !== cfg[k]);
+    if (mudou) { cfg = Object.assign(cfg, novo); aplicarCfg(); }
+  } catch (e) {}
+}, 5000);
 
 let busy = false;
 async function tick() {

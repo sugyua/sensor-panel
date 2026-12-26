@@ -38,3 +38,6 @@ jobs:
 
       - name: Testes do lote B
         run: node tests/lote-b.test.js
+
+      - name: Testes do lote C
+        run: node tests/lote-c.test.js

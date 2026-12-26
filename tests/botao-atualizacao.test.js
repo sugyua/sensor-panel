@@ -21,7 +21,7 @@ function ok(cond, nome) {
 // fora das Configuracoes; o texto antigo do rodape sumiu.
 ok(/#btn-update-main \{[^}]*display: none/.test(html),
    "CSS: botao nasce display none (sem ocupar espaco)");
-const rodape = html.match(/<footer>[\s\S]*?<\/footer>/)[0];
+const rodape = html.match(/<footer[^>]*>[\s\S]*?<\/footer>/)[0]; // 1.4.0: footer com id (pixel shift)
 ok(rodape.includes('id="btn-update-main"'), "botao fica no rodape da tela principal");
 ok(!html.includes('id="update-aviso"'), "texto antigo do rodape foi substituido");
 ok(html.includes('id="btn-update-apply"'), "botao das Configuracoes continua existindo");

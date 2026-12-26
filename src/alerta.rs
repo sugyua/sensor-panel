@@ -174,6 +174,7 @@ mod tests {
             ping_ms: None,
             fps: FpsInfo::default(),
             ultima_sessao: None,
+            idle_segundos: None,
             disks: vec![DiskInfo {
                 mount: "C:\\".into(),
                 total_bytes: total,

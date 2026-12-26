@@ -1,4 +1,4 @@
-Sensor Panel 1.3.0 — Rust
+Sensor Panel 1.4.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,33 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.4.0 — proteção da telinha, celular e descanso
+  - Proteção da telinha (tudo desligável nas Configurações, é só
+    uma camada escura do app, sem mexer no brilho do monitor):
+    escurecimento noturno por horário (padrão 23h-7h, leve, 25%,
+    e pausa sozinho no modo jogo para não atrapalhar quem joga de
+    madrugada); escurecer com o PC parado (padrão: 5 min sem jogo,
+    sem teclado/mouse e com carga baixa, 50% — o tempo parado vem
+    do Windows, GetLastInputInfo, sem pedir admin); e pixel shift
+    anti burn-in (desloca o conteúdo até 2 px, trocando a cada
+    minuto, sem cortar nada nas bordas).
+  - Controle pelo celular: na página do celular (mesma senha, só
+    rede de casa, desligado por padrão, QR sem senha) dá para
+    ligar/desligar o modo jogo, trocar o layout do modo jogo,
+    trocar o tema, ver o resumo da última sessão e o histórico, e
+    disparar a verificação de atualização (só verificar; baixar e
+    aplicar continua sendo clique no PC). Só essas ações existem:
+    nada de comando arbitrário, e a senha do celular e o tópico do
+    alerta nunca aparecem nas respostas.
+  - Tela de descanso fora de jogo: relógio grande, data, consumo e
+    custo do dia (conta de luz existente, soma CPU+GPU) e clima da
+    Penha Circular/Rio via Open-Meteo (grátis, sem chave,
+    coordenadas aproximadas do bairro -22.84/-43.28, cache de
+    30 min; a busca só acontece com o descanso visível). Entra
+    após 10 min parado fora de jogo (ajustável/desligável), nunca
+    por cima do modo jogo, e sai com jogo, clique ou tecla. Sem
+    internet, o clima some e o resto continua, sem erro na tela.
 
 NOVIDADES DA 1.3.0 — histórico, layouts, eventos e sensores
   - Histórico por jogo: cada sessão fechada (60s ou mais) entra no
@@ -142,7 +169,8 @@ CONFIGURAÇÕES (tecla C, salva em config.json ao lado do exe)
   host do ping, avisos de crítico (cartão pisca a partir de 85 °C),
   som do aviso, modo jogo e seu layout (3 cartões/FPS gigante/
   FPS+GPU/completo), silenciar o aviso da temperatura do disco E:,
-  checagem de atualização e alerta no celular.
+  proteção da telinha (noturno/parado/pixel shift), tela de
+  descanso, checagem de atualização e alerta no celular.
   Ver no celular: servidor só da rede de casa, desligado por padrão,
   com senha. O QR leva só o endereço, nunca a senha. Não abra a porta
   no roteador. Na primeira vez o Firewall do Windows pede permissão:
@@ -167,5 +195,5 @@ CÓDIGO E TESTES
   Testes: cargo test, cargo test --features ui --bin sensor-panel-ui
   e node tests/graficos.test.js, tests/performance.test.js,
   tests/botao-atualizacao.test.js, tests/modo-jogo.test.js,
-  tests/checagem-horaria.test.js, tests/sessao-jogo.test.js e
-  tests/lote-b.test.js
+  tests/checagem-horaria.test.js, tests/sessao-jogo.test.js,
+  tests/lote-b.test.js e tests/lote-c.test.js

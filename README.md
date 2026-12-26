@@ -16,6 +16,29 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.4.0 — proteção da telinha, celular e descanso
+
+- **Proteção da telinha** (tudo desligável nas Configurações; é uma
+  camada escura do app, sem mexer no brilho do monitor):
+  escurecimento noturno por horário (padrão 23h–7h, leve, 25%, com
+  pausa automática no modo jogo), escurecer com o PC parado
+  (padrão 5 min sem jogo, sem teclado/mouse — tempo parado via
+  `GetLastInputInfo`, sem admin — e com carga baixa, 50%) e pixel
+  shift anti burn-in (até 2 px, ciclo de 1 min, sem cortar bordas).
+- **Controle pelo celular** — na página do celular (senha, só rede
+  de casa, desligado por padrão, QR sem senha): ligar/desligar o
+  modo jogo, trocar layout e tema, ver resumo da última sessão e
+  histórico, e disparar a verificação de atualização (só verificar;
+  aplicar continua clique no PC). Lista branca fechada: nenhum
+  comando arbitrário, e senha/tópico do alerta nunca nas respostas.
+- **Tela de descanso** fora de jogo: relógio grande, consumo/custo
+  do dia e clima da Penha Circular/Rio via
+  [Open-Meteo](https://open-meteo.com/) (grátis, sem chave,
+  coordenadas aproximadas do bairro, cache de 30 min). Entra após
+  10 min parado (ajustável/desligável), nunca por cima do modo
+  jogo, sai com jogo ou interação; sem internet, o clima some e o
+  resto funciona.
+
 ## Novidades da 1.3.0 — histórico, layouts, eventos e sensores
 
 - **Histórico por jogo** — sessões fechadas entram em
@@ -124,7 +147,8 @@ numa pasta qualquer e abra `sensor-panel-ui.exe`.
   de casa, com senha, e abrir pelo QR code da tela (o QR leva só o
   endereço, nunca a senha). Desligado por padrão; na primeira vez o
   Firewall do Windows pede permissão — permita só em redes privadas e
-  não abra a porta no roteador.
+  não abra a porta no roteador. Com ele ligado, o celular também
+  controla modo jogo/layout/tema e vê o resumo da última sessão.
 - Configurações, recordes, consumo e a última sessão de jogo ficam
   em arquivos JSON ao lado do exe (`config.json`,
   `recordes-rust.json`, `consumo.json`, `ultima-sessao.json`,

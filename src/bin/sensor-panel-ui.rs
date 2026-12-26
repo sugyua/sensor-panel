@@ -16,6 +16,9 @@
 //! com sha256 conferido e backup), conta de luz hoje/semana/mes,
 //! modo jogo na tela, qualquer telinha (responsivo) e alerta no
 //! celular via ntfy (desligado por padrao).
+//! 1.4.0: protecao da telinha (noturno/parado/pixel shift), controle
+//! pelo celular em lista branca e tela de descanso com clima
+//! (Open-Meteo, Penha Circular aproximada, cache 30 min).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -23,7 +26,8 @@ use sensor_core::alerta::{self, AlertState};
 use sensor_core::atualizacao::{self, ReleaseInfo};
 use sensor_core::collector::Collector;
 use sensor_core::energia::EnergyLog;
-use sensor_core::phone::{lan_ip, PhoneServer, SnapshotProvider};
+use sensor_core::clima::{self, ClimaCache};
+use sensor_core::phone::{lan_ip, AcaoCelular, AcaoProvider, PhoneServer, SnapshotProvider};
 use sensor_core::{format_config, json_escape, parse_config, snapshot_to_json, Config, Records};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -79,6 +83,8 @@ struct AppState {
     phone_url: Mutex<Option<String>>,
     phone_erro: Mutex<Option<String>>,
     update: Arc<Mutex<UpdateState>>,
+    /// Clima da tela de descanso (1.4.0 item 10), cache 30 min.
+    clima: Arc<Mutex<ClimaCache>>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -147,6 +153,67 @@ fn phone_status(state: tauri::State<'_, AppState>) -> String {
     phone_status_json(&state)
 }
 
+/// Estado seguro para o controle pelo celular (1.4.0 item 9):
+/// so modo jogo/layout/tema/versao/atualizacao. Senha do celular
+/// e topico ntfy NUNCA entram nesta resposta.
+fn controle_estado_json(config: &Config, update: &UpdateState) -> String {
+    let disponivel = match &update.disponivel {
+        Some(r) => format!("\"{}\"", json_escape(&r.versao)),
+        None => "null".into(),
+    };
+    format!(
+        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{}}}",
+        config.modo_jogo,
+        json_escape(&config.modo_jogo_layout),
+        json_escape(&config.tema),
+        atualizacao::VERSAO_ATUAL,
+        update.verificando,
+        disponivel,
+    )
+}
+
+/// Resumo para o celular: ultima-sessao.json + historico-jogos.json
+/// como estao no disco (sem arquivo = null honesto, sem inventar).
+fn resumo_celular_json() -> String {
+    let ler = |nome: &str| -> String {
+        match std::fs::read_to_string(exe_dir().join(nome)) {
+            Ok(texto) if texto.trim_start().starts_with('{') && texto.len() < 1_000_000 => {
+                texto.trim().to_string()
+            }
+            _ => "null".into(),
+        }
+    };
+    format!(
+        "{{\"ultima_sessao\":{},\"historico\":{}}}",
+        ler("ultima-sessao.json"),
+        ler("historico-jogos.json")
+    )
+}
+
+/// Clima da tela de descanso (item 10): devolve o cache na hora e,
+/// se estiver velho, busca em segundo plano (Open-Meteo, Penha
+/// Circular aproximada). Sem rede = "null" e a tela esconde a
+/// linha do clima; o resto do descanso funciona igual.
+#[tauri::command]
+fn get_clima(state: tauri::State<'_, AppState>) -> String {
+    let agora = agora_unix();
+    let (atual, precisa) = {
+        let cache = state.clima.lock().unwrap();
+        (cache.atual(agora), cache.precisa_buscar(agora))
+    };
+    if precisa {
+        let clima = state.clima.clone();
+        std::thread::spawn(move || {
+            let resultado = clima::buscar_agora(agora_unix());
+            clima.lock().unwrap().registrar(resultado, agora_unix());
+        });
+    }
+    match atual {
+        Some(c) => c.to_json(),
+        None => "null".into(),
+    }
+}
+
 /// Liga/desliga o servidor do celular conforme a config atual.
 /// Senha vazia ao ligar = gera uma e grava na config (a tela mostra).
 fn sync_phone(state: &AppState) {
@@ -169,12 +236,52 @@ fn sync_phone(state: &AppState) {
     }
     let tx = state.pedidos.lock().unwrap().clone();
     let provider: SnapshotProvider = Arc::new(move || pedir_snapshot(&tx));
+    // Controle pelo celular (item 9): estado seguro, resumo dos
+    // arquivos e acoes da lista branca. A acao grava a config e a
+    // tela percebe na releitura periodica (sem reiniciar o
+    // servidor, para nao derrubar a sessao do celular).
+    let config_controle = state.config.clone();
+    let update_controle = state.update.clone();
+    let controle: SnapshotProvider = Arc::new(move || {
+        controle_estado_json(
+            &config_controle.lock().unwrap(),
+            &update_controle.lock().unwrap(),
+        )
+    });
+    let resumo: SnapshotProvider = Arc::new(resumo_celular_json);
+    let config_acao = state.config.clone();
+    let update_acao = state.update.clone();
+    let acao: AcaoProvider = Arc::new(move |acao: AcaoCelular| {
+        match acao {
+            AcaoCelular::VerificarAtualizacao => {
+                // So verificar (baixar/aplicar continua clique no PC).
+                checar_atualizacao(update_acao.clone());
+            }
+            outra => {
+                let mut c = config_acao.lock().unwrap();
+                match outra {
+                    AcaoCelular::ModoJogo(ligar) => c.modo_jogo = ligar,
+                    AcaoCelular::Layout(layout) => c.modo_jogo_layout = layout,
+                    AcaoCelular::Tema(tema) => c.tema = tema,
+                    AcaoCelular::VerificarAtualizacao => unreachable!(),
+                }
+                save_config_file(&c);
+            }
+        }
+        controle_estado_json(
+            &config_acao.lock().unwrap(),
+            &update_acao.lock().unwrap(),
+        )
+    });
     match PhoneServer::start(
         "0.0.0.0",
         config.celular_porta,
         config.celular_senha.clone(),
         config.tarifa_kwh,
         provider,
+        controle,
+        resumo,
+        acao,
     ) {
         Ok(server) => {
             let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".into());
@@ -892,6 +999,7 @@ fn main() {
         phone_url: Mutex::new(None),
         phone_erro: Mutex::new(None),
         update,
+        clima: Arc::new(Mutex::new(ClimaCache::default())),
     };
     // Celular so sobe se a config dele ja estiver ligada (padrao: nao).
     sync_phone(&state);
@@ -914,6 +1022,7 @@ fn main() {
             update_status,
             update_check,
             update_apply,
+            get_clima,
             toggle_fullscreen,
             close_app
         ])
@@ -1027,6 +1136,19 @@ mod tests {
             Some("C:\\pasta\\sensor-panel-ui.exe")
         );
         assert_eq!(extrair_campo("lixo", "versao"), None);
+    }
+
+    #[test]
+    fn controle_estado_nao_vaza_segredo() {
+        let mut c = Config::default();
+        c.celular_senha = "senha-secreta".into();
+        c.alerta_topico = "topico-secreto".into();
+        let j = controle_estado_json(&c, &UpdateState::default());
+        assert!(j.contains("\"modo_jogo\":true"), "{j}");
+        assert!(j.contains("\"layout\":\"3cartoes\""), "{j}");
+        assert!(!j.contains("senha-secreta"), "{j}");
+        assert!(!j.contains("topico-secreto"), "{j}");
+        assert!(!j.contains("celular_senha") && !j.contains("alerta_topico"), "{j}");
     }
 
     #[test]

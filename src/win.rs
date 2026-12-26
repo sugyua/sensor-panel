@@ -62,6 +62,9 @@ mod stub {
     pub fn tick_ms() -> Option<u32> {
         None
     }
+    pub fn idle_segundos() -> Option<u64> {
+        None
+    }
     /// Fora do Windows: data UTC (so para testes/CLI).
     pub fn local_date() -> (i64, u32, u32) {
         let secs = std::time::SystemTime::now()
@@ -763,6 +766,35 @@ mod imp {
     /// jogo no RTSS esta fresca ou e resto de app que parou.
     pub fn tick_ms() -> Option<u32> {
         Some(unsafe { GetTickCount64() } as u32)
+    }
+
+    // ------------------------------------------------------------- idle
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
+    }
+
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+
+    /// Segundos desde a ultima interacao (teclado/mouse) na sessao,
+    /// via GetLastInputInfo: fonte honesta de idle sem admin
+    /// (1.4.0 itens 8/10). dwTime e o tick (32 bits) do ultimo
+    /// input; a subtracao com wrap aguenta a virada dos 49 dias.
+    /// Falha da API = None (protecao/descanso nao entram no chute).
+    pub fn idle_segundos() -> Option<u64> {
+        let mut info = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        if unsafe { GetLastInputInfo(&mut info) } == 0 {
+            return None;
+        }
+        let agora = unsafe { GetTickCount64() } as u32;
+        Some((agora.wrapping_sub(info.dw_time) / 1000) as u64)
     }
 
     /// Data local (ano, mes, dia) pelo relogio do Windows; a conta
