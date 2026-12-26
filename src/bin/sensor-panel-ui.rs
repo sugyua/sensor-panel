@@ -855,6 +855,12 @@ fn main() {
             let mut energia = std::fs::read_to_string(&consumo_path)
                 .map(|t| EnergyLog::parse(&t))
                 .unwrap_or_default();
+            // 1.5.4: registra a virada da regua (soma CPU+GPU ->
+            // total estimado do PC) sem reescrever o passado.
+            if energia.formula_pc_desde_unix == 0 {
+                energia.formula_pc_desde_unix = agora_unix();
+                let _ = std::fs::write(&consumo_path, energia.to_json());
+            }
             let mut alertas = AlertState::default();
             let mut ultima_amostra: Option<std::time::Instant> = None;
             let mut ultimo_tick = std::time::Instant::now();
@@ -876,7 +882,7 @@ fn main() {
                 if let Some(anterior) = *ultima_amostra {
                     let dt = agora.duration_since(anterior).as_secs_f64();
                     energia.add_sample(
-                        snapshot.power_total_w,
+                        snapshot.power_pc_w,
                         dt,
                         sensor_core::win::local_date(),
                         now,
@@ -910,7 +916,11 @@ fn main() {
                 match rx.recv_timeout(std::time::Duration::from_secs(1)) {
                     Ok(Pedido::PingHost(host)) => collector.set_ping_host(&host),
                     Ok(Pedido::Snapshot(resposta)) => {
-                        collector.set_tarifa_kwh(config_coletor.lock().unwrap().tarifa_kwh);
+                        {
+                            let c = config_coletor.lock().unwrap();
+                            collector.set_tarifa_kwh(c.tarifa_kwh);
+                            collector.set_energia_pc(c.restante_pc_w, c.eficiencia_fonte_percent, c.incluir_monitores, c.monitores_w);
+                        }
                         let snapshot = collector.snapshot();
                         if let Some(r) = collector.ultima_sessao() {
                             if r.fim_unix != sessao_guardada_unix {
@@ -939,7 +949,11 @@ fn main() {
                         // alertas continuam com a janela oculta.
                         if ultimo_tick.elapsed() >= std::time::Duration::from_secs(5) {
                             ultimo_tick = std::time::Instant::now();
-                            collector.set_tarifa_kwh(config_coletor.lock().unwrap().tarifa_kwh);
+                            {
+                            let c = config_coletor.lock().unwrap();
+                            collector.set_tarifa_kwh(c.tarifa_kwh);
+                            collector.set_energia_pc(c.restante_pc_w, c.eficiencia_fonte_percent, c.incluir_monitores, c.monitores_w);
+                        }
                             let snapshot = collector.snapshot();
                             if let Some(r) = collector.ultima_sessao() {
                                 if r.fim_unix != sessao_guardada_unix {
