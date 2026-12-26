@@ -44,3 +44,6 @@ jobs:
 
       - name: Testes das animacoes fluidas
         run: node tests/animacoes.test.js
+
+      - name: Testes do total estimado do PC
+        run: node tests/energia-total.test.js

@@ -171,6 +171,7 @@ mod tests {
             gpu: Some(GpuInfo { temperature_c: gpu_t, ..Default::default() }),
             network: None,
             power_total_w: None,
+            power_pc_w: None,
             ping_ms: None,
             fps: FpsInfo::default(),
             ultima_sessao: None,

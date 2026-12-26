@@ -104,7 +104,7 @@ function snapshot(mudou) {
     cpu_name: "AMD Ryzen 5 5600X 6-Core Processor", cpu_temperature_c: 55 + d,
     cpu_percent: 22 + d, cpu_power_w: 48, cpu_cores: 12, cpu_sensor_source: "msi-afterburner",
     ram_used_percent: 41, ram_used_gib: 13.1, ram_total_gib: 31.9,
-    power_total_w: 133 + d, ping_ms: 9, uptime_seconds: 90061,
+    power_total_w: 133 + d, power_pc_w: 205 + d, ping_ms: 9, uptime_seconds: 90061,
     fps: { fps: 111 + d, average: 99, one_percent_low: 45, game_name: "coroq-engine.exe", rtss_running: true },
     network: { down_bytes_per_sec: 1250000, up_bytes_per_sec: 120000, interface: "Ethernet" },
     disks: ["C", "D", "E", "F", "H"].map((L, i) => ({

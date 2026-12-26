@@ -7,7 +7,7 @@ use crate::sessao::{HistoricoJogos, ResumoSessao, SessaoAtual};
 use crate::{
     find_exact, find_hwinfo, frametime_ms, pick_network_interface, plausible_clock_mhz,
     plausible_fan_rpm, plausible_power, plausible_temp,
-    pmlog, pmlog_value, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
+    pmlog, pmlog_value, power_pc_total, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
     NetworkInfo, SharedReading, Snapshot, RTSS_ANEL_TAMANHO,
 };
 use std::collections::HashMap;
@@ -50,6 +50,11 @@ pub struct Collector {
     historico: HistoricoJogos,
     /// Tarifa da config para o custo da sessao (R$/kWh).
     tarifa_kwh: f64,
+    /// 1.5.4: parametros do total estimado do PC (config).
+    restante_pc_w: f64,
+    eficiencia_fonte_percent: f64,
+    incluir_monitores: bool,
+    monitores_w: f64,
 }
 
 impl Collector {
@@ -80,6 +85,10 @@ impl Collector {
             ultima_sessao: None,
             historico: HistoricoJogos::default(),
             tarifa_kwh: crate::Config::default().tarifa_kwh,
+            restante_pc_w: crate::Config::default().restante_pc_w,
+            eficiencia_fonte_percent: crate::Config::default().eficiencia_fonte_percent,
+            incluir_monitores: crate::Config::default().incluir_monitores,
+            monitores_w: crate::Config::default().monitores_w,
         }
     }
 
@@ -112,6 +121,15 @@ impl Collector {
         if tarifa > 0.0 && tarifa < 100.0 {
             self.tarifa_kwh = tarifa;
         }
+    }
+
+    /// 1.5.4: parametros do total estimado do PC, vindos da config.
+    pub fn set_energia_pc(&mut self, restante_w: f64, eficiencia_percent: f64,
+                          incluir_monitores: bool, monitores_w: f64) {
+        self.restante_pc_w = restante_w.clamp(0.0, 300.0);
+        self.eficiencia_fonte_percent = eficiencia_percent.clamp(50.0, 100.0);
+        self.incluir_monitores = incluir_monitores;
+        self.monitores_w = monitores_w.clamp(0.0, 500.0);
     }
 
     pub fn ultima_sessao(&self) -> Option<&ResumoSessao> {
@@ -586,12 +604,22 @@ impl Collector {
 
         let network = self.network(&mut notes);
         let power_total_w = power_total(cpu_power_w, gpu.as_ref().and_then(|g| g.power_w));
+        // 1.5.4: numero principal = total estimado do PC na
+        // tomada; a sessao de jogo tambem acumula esse total.
+        let power_pc_w = power_pc_total(
+            cpu_power_w,
+            gpu.as_ref().and_then(|g| g.power_w),
+            self.restante_pc_w,
+            self.eficiencia_fonte_percent,
+            self.incluir_monitores,
+            self.monitores_w,
+        );
         let ping_ms = self.ping();
         if ping_ms.is_none() {
             notes.push("ping_ms: sem resposta (internet?)".into());
         }
         let gpu_temp_c = gpu.as_ref().and_then(|g| g.temperature_c);
-        let fps = self.fps(&mut notes, gpu_temp_c, cpu_temperature_c, power_total_w);
+        let fps = self.fps(&mut notes, gpu_temp_c, cpu_temperature_c, power_pc_w);
 
         Snapshot {
             cpu_name: self
@@ -614,6 +642,7 @@ impl Collector {
             gpu,
             network,
             power_total_w,
+            power_pc_w,
             ping_ms,
             fps,
             ultima_sessao: self.ultima_sessao.clone(),

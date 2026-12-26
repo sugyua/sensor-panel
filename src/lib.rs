@@ -111,6 +111,9 @@ pub struct Snapshot {
     /// Consumo somado CPU+GPU (W). Soma parcial, nao e a tomada.
     /// None quando nenhuma das duas potencias tem fonte.
     pub power_total_w: Option<f64>,
+    /// 1.5.4: total estimado do PC na tomada (W) via
+    /// power_pc_total. Numero principal de consumo/custo.
+    pub power_pc_w: Option<f64>,
     /// Ping de internet (ms), cache de 5s. None sem internet.
     pub ping_ms: Option<u32>,
     pub fps: FpsInfo,
@@ -275,7 +278,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"idle_segundos\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"power_pc_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"idle_segundos\":{},\"disks\":[{}],\"notes\":[{}]}}",
         json_escape(&s.cpu_name),
         s.cpu_percent.clamp(0.0, 100.0),
         s.cpu_cores,
@@ -293,6 +296,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         gpu,
         network,
         opt_f64(s.power_total_w, 1),
+        opt_f64(s.power_pc_w, 1),
         s.ping_ms.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         fps,
         ultima_sessao,
@@ -683,6 +687,35 @@ pub fn cost_per_hour(power_w: f64, tarifa_kwh: f64) -> f64 {
     power_w / 1000.0 * tarifa_kwh
 }
 
+/// 1.5.4: total estimado do PC na tomada (W), pedido do Marcio
+/// ("bota do pc inteiro"). Sem medidor de tomada e estimativa:
+/// (CPU medido + GPU medido + restante estimado [+ monitores])
+/// dividido pela eficiencia da fonte. Restante = placa-mae, RAM,
+/// discos, ventoinhas, USB/rede (padrao 45 W para o PC dele:
+/// B550M, 32 GB, NVMe+2 SSD+HD, ventoinhas). Eficiencia padrao
+/// 87% (fonte 80 Plus Bronze/Gold em carga media). Monitores
+/// desligados por padrao: PC inteiro = torre na tomada.
+/// Sem nenhuma fonte medida, None (nada inventado); com uma so,
+/// estima a partir da parcial, igual ao comportamento anterior.
+pub fn power_pc_total(
+    cpu_w: Option<f64>,
+    gpu_w: Option<f64>,
+    restante_w: f64,
+    eficiencia_percent: f64,
+    incluir_monitores: bool,
+    monitores_w: f64,
+) -> Option<f64> {
+    let medido = power_total(cpu_w, gpu_w)?;
+    let restante = restante_w.clamp(0.0, 300.0);
+    let monitores = if incluir_monitores {
+        monitores_w.clamp(0.0, 500.0)
+    } else {
+        0.0
+    };
+    let eficiencia = eficiencia_percent.clamp(50.0, 100.0) / 100.0;
+    Some((medido + restante + monitores) / eficiencia)
+}
+
 // ---------------------------------------------------------------------------
 // Configuracao do painel Rust (config.json legivel ao lado do exe).
 // Parser minimo do nosso proprio arquivo, tolerante: campo ausente ou
@@ -742,6 +775,13 @@ pub struct Config {
     /// 1.5.0: animacoes fluidas (graficos rolando via
     /// requestAnimationFrame). Desligada volta ao desenho de 1s.
     pub animacoes_fluidas: bool,
+    /// 1.5.4: total estimado do PC na tomada. Restante estimado
+    /// (placa-mae/RAM/discos/ventoinhas/USB), eficiencia da fonte
+    /// e monitores opcionais (desligados: torre na tomada).
+    pub restante_pc_w: f64,
+    pub eficiencia_fonte_percent: f64,
+    pub incluir_monitores: bool,
+    pub monitores_w: f64,
 }
 
 impl Default for Config {
@@ -779,6 +819,10 @@ impl Default for Config {
             descanso: true,
             descanso_minutos: 10,
             animacoes_fluidas: true,
+            restante_pc_w: 45.0,
+            eficiencia_fonte_percent: 87.0,
+            incluir_monitores: false,
+            monitores_w: 75.0,
         }
     }
 }
@@ -898,12 +942,23 @@ pub fn parse_config(text: &str) -> Config {
             .unwrap_or(d.descanso_minutos),
         animacoes_fluidas: cfg_bool(text, "animacoes_fluidas")
             .unwrap_or(d.animacoes_fluidas),
+        restante_pc_w: cfg_num(text, "restante_pc_w")
+            .map(|v| v.clamp(0.0, 300.0))
+            .unwrap_or(d.restante_pc_w),
+        eficiencia_fonte_percent: cfg_num(text, "eficiencia_fonte_percent")
+            .map(|v| v.clamp(50.0, 100.0))
+            .unwrap_or(d.eficiencia_fonte_percent),
+        incluir_monitores: cfg_bool(text, "incluir_monitores")
+            .unwrap_or(d.incluir_monitores),
+        monitores_w: cfg_num(text, "monitores_w")
+            .map(|v| v.clamp(0.0, 500.0))
+            .unwrap_or(d.monitores_w),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"animacoes_fluidas\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -932,6 +987,10 @@ pub fn format_config(c: &Config) -> String {
         c.descanso,
         c.descanso_minutos,
         c.animacoes_fluidas,
+        c.restante_pc_w,
+        c.eficiencia_fonte_percent,
+        c.incluir_monitores,
+        c.monitores_w,
     )
 }
 
@@ -1137,6 +1196,7 @@ mod tests {
                 up_bytes_per_sec: 8_000.0,
             }),
             power_total_w: Some(122.3),
+            power_pc_w: Some(192.3),
             ping_ms: Some(9),
             fps: FpsInfo {
                 fps: Some(144.0),
@@ -1292,6 +1352,35 @@ mod tests {
     }
 
     #[test]
+    fn total_estimado_do_pc() {
+        // Exemplo do pedido: CPU 75 + GPU 204 + restante 45
+        // = 324 / 0,87 = 372,4 W na tomada.
+        let v = power_pc_total(Some(75.0), Some(204.0), 45.0, 87.0, false, 75.0).unwrap();
+        assert!((v - 372.4138).abs() < 0.001, "{v}");
+        // Monitores ligados somam antes da eficiencia.
+        let m = power_pc_total(Some(75.0), Some(204.0), 45.0, 87.0, true, 75.0).unwrap();
+        assert!((m - 458.6207).abs() < 0.001, "{m}");
+        // Sem fonte medida: nada inventado.
+        assert_eq!(power_pc_total(None, None, 45.0, 87.0, false, 75.0), None);
+        // Uma fonte so: estima da parcial (comportamento anterior).
+        let parcial = power_pc_total(None, Some(204.0), 45.0, 87.0, false, 75.0).unwrap();
+        assert!((parcial - 286.2069).abs() < 0.001, "{parcial}");
+        // Eficiencia fora da faixa e limitada, nao quebra.
+        let lim = power_pc_total(Some(100.0), None, 0.0, 10.0, false, 0.0).unwrap();
+        assert!((lim - 200.0).abs() < 1e-9, "{lim}");
+    }
+
+    #[test]
+    fn config_antiga_ganha_padroes_do_total_do_pc() {
+        // Config de antes da 1.5.4, sem os campos novos.
+        let c = parse_config("{\"tarifa_kwh\": 1.2298, \"animacoes_fluidas\": true}");
+        assert_eq!(c.restante_pc_w, 45.0);
+        assert_eq!(c.eficiencia_fonte_percent, 87.0);
+        assert!(!c.incluir_monitores);
+        assert_eq!(c.monitores_w, 75.0);
+    }
+
+    #[test]
     fn config_ida_e_volta_e_lixo() {
         let c = Config {
             tamanho_letras_percent: 135,
@@ -1322,6 +1411,10 @@ mod tests {
             descanso: false,
             descanso_minutos: 20,
             animacoes_fluidas: false,
+            restante_pc_w: 60.0,
+            eficiencia_fonte_percent: 90.0,
+            incluir_monitores: true,
+            monitores_w: 80.0,
         };
         assert_eq!(parse_config(&format_config(&c)), c);
         // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).
@@ -1374,6 +1467,7 @@ mod tests {
             }),
             network: None,
             power_total_w: None,
+            power_pc_w: None,
             ping_ms: None,
             fps: FpsInfo { fps: Some(144.0), ..Default::default() },
             ultima_sessao: None,

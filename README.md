@@ -16,6 +16,18 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.4 — consumo do PC inteiro
+
+- Número principal de consumo/custo = **total estimado do PC na
+  tomada**: (CPU + GPU medidos + restante estimado) ÷ eficiência
+  da fonte. Ex.: 75 + 204 + 45 = 324 ÷ 0,87 ≈ **372 W**. Sem
+  medidor de tomada, é estimativa rotulada; restante (45 W),
+  eficiência (87%) e monitores (desligados por padrão; torre na
+  tomada) editáveis nas Configurações. Conta de luz, resumo da
+  sessão e descanso usam o total; histórico antigo (CPU+GPU) não
+  reescrito, virada registrada em `consumo.json`
+  (`formula_pc_desde_unix`).
+
 ## Novidades da 1.5.3 — animação ligada de verdade
 
 - A configuração do painel manda mais que o `prefers-reduced-motion`

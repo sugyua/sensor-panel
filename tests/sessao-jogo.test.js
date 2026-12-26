@@ -96,8 +96,8 @@ ok(/\.mj-mem \{[^}]*align-self: stretch;/.test(html),
    "barra na largura do cartao, sem poluir o numero gigante");
 
 // Versao atual na tela (1.3.0 desde o lote B).
-ok(html.includes("Sensor Panel 1.5.3") && !html.includes("Sensor Panel 1.5.2"),
-   "versao 1.5.3 na tela");
+ok(html.includes("Sensor Panel 1.5.4") && !html.includes("Sensor Panel 1.5.3"),
+   "versao 1.5.4 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes da sessao de jogo passaram");

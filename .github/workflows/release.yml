@@ -27,6 +27,7 @@ jobs:
           node tests/lote-b.test.js
           node tests/lote-c.test.js
           node tests/animacoes.test.js
+          node tests/energia-total.test.js
 
       - name: Compilar
         run: |

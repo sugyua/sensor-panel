@@ -277,7 +277,8 @@ pub struct ResumoSessao {
     pub zero_one_percent_low: Option<f64>,
     pub gpu_temp_max_c: Option<f64>,
     pub cpu_temp_max_c: Option<f64>,
-    /// Media das amostras de potencia CPU+GPU (soma parcial).
+    /// Media das amostras do total estimado do PC (1.5.4;
+    /// sessoes antigas guardaram a soma CPU+GPU).
     pub potencia_media_w: Option<f64>,
     pub custo_rs: Option<f64>,
     pub tarifa_kwh: f64,

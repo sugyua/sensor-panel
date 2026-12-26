@@ -1,4 +1,4 @@
-Sensor Panel 1.5.3 — Rust
+Sensor Panel 1.5.4 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,17 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.5.4 — consumo do PC inteiro
+  - O número principal de consumo/custo virou o total
+    estimado do PC na tomada: (CPU + GPU medidos + restante
+    estimado) ÷ eficiência da fonte. Ex.: 75 + 204 + 45 =
+    324 ÷ 0,87 ≈ 372 W. Sem medidor de tomada, é estimativa
+    rotulada; restante (45 W), eficiência (87%) e monitores
+    (desligados; torre na tomada) são editáveis nas
+    Configurações. Conta de luz, resumo da sessão e descanso
+    usam o total; o histórico antigo (soma CPU+GPU) não foi
+    reescrito e a virada fica registrada no consumo.json.
 
 NOVIDADES DA 1.5.3 — animação ligada de verdade
   - A configuração do painel manda mais que o "movimento

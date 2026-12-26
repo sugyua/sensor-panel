@@ -137,8 +137,8 @@ ok(bin.includes("get_clima") && bin.includes("ClimaCache"),
    "comando de clima com cache no Rust (busca em segundo plano)");
 
 // Versao 1.4.0 na tela e padroes documentados na config.
-ok(html.includes("Sensor Panel 1.5.3") && !html.includes("Sensor Panel 1.5.2"),
-   "versao 1.5.3 na tela");
+ok(html.includes("Sensor Panel 1.5.4") && !html.includes("Sensor Panel 1.5.3"),
+   "versao 1.5.4 na tela");
 ok(lib.includes("noturno_inicio_hora: 23") && lib.includes("descanso_minutos: 10"),
    "padroes 1.4.0 no nucleo (23h-7h leve, descanso 10 min)");
 

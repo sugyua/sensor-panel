@@ -1,7 +1,9 @@
 //! Conta de luz acumulada (item 2 da 1.1.0).
-//! Integra a potencia somada CPU+GPU ao longo do tempo e guarda
-//! agregados por dia em consumo.json (arquivo leve, ao lado do exe).
-//! E soma parcial CPU+GPU, nunca a tomada. Comeca a contar da
+//! Integra a potencia ao longo do tempo e guarda agregados por
+//! dia em consumo.json (arquivo leve, ao lado do exe). Ate a
+//! 1.5.3 era a soma parcial CPU+GPU; da 1.5.4 em diante e o
+//! total estimado do PC na tomada (formula_pc_desde_unix marca
+//! a virada; o passado nao e reescrito). Comeca a contar da
 //! instalacao: passado nao e inventado. Intervalo grande entre
 //! amostras (PC desligado/dormindo, painel fechado) nao conta.
 
@@ -20,6 +22,9 @@ pub struct EnergyLog {
     /// Quando a contagem comecou (unix). 0 = ainda nao comecou.
     pub desde_unix: u64,
     pub atualizado_unix: u64,
+    /// 1.5.4: quando a regua virou para o total estimado do PC
+    /// (unix). 0 = arquivo antigo, ainda sem a virada registrada.
+    pub formula_pc_desde_unix: u64,
 }
 
 /// Data civil (ano, mes, dia) a partir de dias desde 1970-01-01.
@@ -115,9 +120,10 @@ impl EnergyLog {
             .map(|(k, v)| format!("\"{k}\":{v:.6}"))
             .collect();
         format!(
-            "{{\"desde_unix\":{},\"atualizado_unix\":{},\"dias\":{{{}}}}}\n",
+            "{{\"desde_unix\":{},\"atualizado_unix\":{},\"formula_pc_desde_unix\":{},\"dias\":{{{}}}}}\n",
             self.desde_unix,
             self.atualizado_unix,
+            self.formula_pc_desde_unix,
             dias.join(",")
         )
     }
@@ -128,6 +134,7 @@ impl EnergyLog {
         let mut log = EnergyLog::default();
         log.desde_unix = scan_u64(text, "desde_unix");
         log.atualizado_unix = scan_u64(text, "atualizado_unix");
+        log.formula_pc_desde_unix = scan_u64(text, "formula_pc_desde_unix");
         let bytes = text.as_bytes();
         let mut i = 0;
         while i + 12 < bytes.len() {
@@ -155,11 +162,12 @@ impl EnergyLog {
     /// O R$ quem calcula e a tela, com a tarifa da config.
     pub fn summary_json(&self, hoje: (i64, u32, u32)) -> String {
         format!(
-            "{{\"hoje_kwh\":{:.6},\"semana_kwh\":{:.6},\"mes_kwh\":{:.6},\"desde_unix\":{}}}",
+            "{{\"hoje_kwh\":{:.6},\"semana_kwh\":{:.6},\"mes_kwh\":{:.6},\"desde_unix\":{},\"formula_pc_desde_unix\":{}}}",
             self.kwh_no_dia(hoje),
             self.kwh_ultimos_dias(hoje, 7),
             self.kwh_ultimos_dias(hoje, 30),
-            self.desde_unix
+            self.desde_unix,
+            self.formula_pc_desde_unix
         )
     }
 }
