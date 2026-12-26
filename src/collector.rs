@@ -8,7 +8,7 @@ use crate::{
     pmlog, pmlog_value, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
     NetworkInfo, SharedReading, Snapshot,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, System};
 
@@ -28,11 +28,14 @@ pub struct Collector {
     prev_net_at: Option<Instant>,
     disk_temp_cache: HashMap<u32, (Instant, Option<f64>)>,
     disk_model_cache: HashMap<u32, Option<String>>,
+    /// Letra -> numero do disco fisico nao muda com o painel aberto;
+    /// sem cache era um IOCTL por disco a cada segundo (1.1.2).
+    disk_number_cache: HashMap<String, Option<u32>>,
     ping_host: String,
     ping_cache: Option<(Instant, Option<u32>)>,
     /// Sessao de FPS do jogo atual: amostras de 1s para media/1% low.
     fps_game: Option<String>,
-    fps_samples: Vec<f64>,
+    fps_samples: VecDeque<f64>,
     fps_last_seen: Option<Instant>,
 }
 
@@ -54,10 +57,11 @@ impl Collector {
             prev_net_at: None,
             disk_temp_cache: HashMap::new(),
             disk_model_cache: HashMap::new(),
+            disk_number_cache: HashMap::new(),
             ping_host: "8.8.8.8".into(),
             ping_cache: None,
             fps_game: None,
-            fps_samples: Vec::new(),
+            fps_samples: VecDeque::new(),
             fps_last_seen: None,
         }
     }
@@ -110,12 +114,14 @@ impl Collector {
                     self.fps_game = Some(app.name.clone());
                     self.fps_samples.clear();
                 }
-                self.fps_samples.push(app.fps);
+                self.fps_samples.push_back(app.fps);
                 if self.fps_samples.len() > 3600 {
-                    self.fps_samples.remove(0);
+                    // VecDeque: tirar da frente e O(1); o remove(0)
+                    // do Vec deslocava ate 3600 amostras por segundo.
+                    self.fps_samples.pop_front();
                 }
                 self.fps_last_seen = Some(Instant::now());
-                let (average, low) = fps_stats(&self.fps_samples);
+                let (average, low) = fps_stats(self.fps_samples.make_contiguous());
                 FpsInfo {
                     fps: Some(app.fps),
                     average,
@@ -400,7 +406,11 @@ impl Collector {
         list.dedup_by(|a, b| a.mount == b.mount);
         let mut temp_failures: Vec<String> = Vec::new();
         for d in &mut list {
-            if let Some(n) = win::physical_disk_number(&d.mount) {
+            let numero = *self
+                .disk_number_cache
+                .entry(d.mount.clone())
+                .or_insert_with(|| win::physical_disk_number(&d.mount));
+            if let Some(n) = numero {
                 d.physical_disk = Some(n);
                 d.temperature_c = self.disk_temperature(n);
                 if d.temperature_c.is_none() {

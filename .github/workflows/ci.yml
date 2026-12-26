@@ -20,3 +20,6 @@ jobs:
 
       - name: Testes dos graficos
         run: node tests/graficos.test.js
+
+      - name: Testes de performance
+        run: node tests/performance.test.js

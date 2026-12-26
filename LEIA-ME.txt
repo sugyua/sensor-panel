@@ -1,4 +1,4 @@
-Sensor Panel 1.1.1 — Rust
+Sensor Panel 1.1.2 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -25,6 +25,15 @@ O QUE MOSTRA
   FPS com média e 1% low via RTSS, consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+PERFORMANCE DA 1.1.2
+  - O painel só atualiza o que mudou: com o PC parado, o tick de
+    1 segundo não reescreve mais todos os campos nem realoca os
+    mini-gráficos. No modo jogo, os gráficos dos cartões escondidos
+    não desenham. Relógio acorda 1x por segundo (antes 4x) e, com a
+    janela oculta na bandeja, a tela não pede leitura a cada segundo
+    (a conta de luz e os alertas continuam no ritmo de fundo).
+    Layout, sensores e números mostrados: os mesmos.
 
 CORREÇÃO DA 1.1.1
   - Mini-gráficos de 5 minutos corrigidos: a curva tinha virado uma

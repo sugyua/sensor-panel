@@ -383,7 +383,7 @@
   </section>
 </div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.1.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.1.2 · Rust</span>
   <span id="update-aviso"></span>
   <span class="warn" id="foot-note"></span>
   <span id="foot-right">atualiza a cada 1s</span>
@@ -421,7 +421,7 @@
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.1.1.</span>
+      <span id="update-status">Versão atual 1.1.2.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -474,7 +474,38 @@
 </div>
 
 <script>
-const $ = id => document.getElementById(id);
+// 1.1.2 (performance): elemento em cache e escrita so quando o
+// valor muda. Antes cada tick de 1s reescrevia todos os campos
+// (~28 textos + 10 HTML), mesmo com o PC parado, forcando o
+// navegador a recalcular layout/pintura a toa.
+const _els = {};
+function _soSeMudar(el, prop) {
+  let ultimo = el[prop];
+  // textContent mora em Node.prototype, innerHTML em
+  // Element.prototype: procura o descritor na cadeia inteira.
+  let desc = null, proto = el;
+  while (!desc && proto) {
+    proto = Object.getPrototypeOf(proto);
+    if (proto) desc = Object.getOwnPropertyDescriptor(proto, prop);
+  }
+  Object.defineProperty(el, prop, {
+    get() { return ultimo; },
+    set(v) {
+      v = String(v);
+      if (v === ultimo) return;
+      ultimo = v;
+      if (desc && desc.set) desc.set.call(el, v);
+    },
+  });
+}
+const $ = id => {
+  if (!_els[id]) {
+    const el = document.getElementById(id);
+    if (el) { _soSeMudar(el, "textContent"); _soSeMudar(el, "innerHTML"); }
+    _els[id] = el;
+  }
+  return _els[id];
+};
 const invoke = window.__TAURI__.core.invoke;
 let cpuMin = null, cpuMax = null;
 // Historico de 5 minutos: 300 amostras de 1s (grafico continua pequeno).
@@ -484,7 +515,12 @@ function pushHist(key, v) {
   if (v == null) return;
   hist[key].push(v);
   if (hist[key].length > HIST_MAX) hist[key].shift();
-  drawSpark(key + "-spark", hist[key]);
+  // No modo jogo os cartoes principais estao escondidos: guardar a
+  // amostra, mas nao desenhar grafico invisivel (o modo jogo
+  // desenha os dele em avaliarModoJogo).
+  if (!document.body.classList.contains("modo-jogo")) {
+    drawSpark(key + "-spark", hist[key]);
+  }
 }
 // Escala do mini-grafico: 0% embaixo, 100% em cima, usando quase
 // toda a altura do canvas (margem proporcional, nao fixa: com a
@@ -494,21 +530,49 @@ function sparkY(v, hgt) {
   const pct = Math.min(100, Math.max(0, v)) / 100;
   return hgt - pad - pct * Math.max(1, hgt - 2 * pad);
 }
+// Cache por grafico: tamanho e cor so sao relidos quando a janela
+// muda de tamanho ou o tema muda. Antes cada tick relia layout
+// (getBoundingClientRect + getComputedStyle) e realocava o bitmap
+// do canvas (c.width = ...) nos 3-5 graficos, 1x por segundo.
+const sparkCache = {};
+if (window.addEventListener) {
+  window.addEventListener("resize", () => {
+    for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
+  });
+}
 function drawSpark(id, data) {
   const c = $(id); if (!c) return;
-  const r = c.getBoundingClientRect();
+  const cache = sparkCache[id] || (sparkCache[id] = {w: 0, h: 0, cor: null});
+  if (!cache.w) {
+    const r = c.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return; // escondido: nao desenha
+    cache.w = r.width; cache.h = r.height;
+  }
   const dpr = window.devicePixelRatio || 1;
-  c.width = Math.max(10, r.width * dpr); c.height = Math.max(10, r.height * dpr);
+  const alvoW = Math.max(10, Math.round(cache.w * dpr));
+  const alvoH = Math.max(10, Math.round(cache.h * dpr));
+  if (c.width !== alvoW) c.width = alvoW;
+  if (c.height !== alvoH) c.height = alvoH;
+  const w = cache.w, hgt = cache.h;
+  if (data.length < 2) return;
+  // Curva nos mesmos pixels do desenho anterior (PC parado, valor
+  // variando menos de 1px no grafico pequeno): nao redesenha.
+  const ys = data.map(v => Math.round(sparkY(v, hgt) * 2));
+  if (cache.ys && cache.ys.length === ys.length &&
+      cache.ys.every((y, i) => y === ys[i])) return;
+  cache.ys = ys;
   const ctx = c.getContext("2d");
-  ctx.scale(dpr, dpr);
-  const w = r.width, hgt = r.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, hgt);
   ctx.strokeStyle = "rgba(139,150,171,.18)"; ctx.lineWidth = 1;
   [0.25, 0.5, 0.75].forEach(f => { ctx.beginPath(); ctx.moveTo(0, hgt * f); ctx.lineTo(w, hgt * f); ctx.stroke(); });
-  if (data.length < 2) return;
-  const color = getComputedStyle(c.closest("section")).getPropertyValue("--accent").trim();
+  if (!cache.cor) {
+    cache.cor = getComputedStyle(c.closest("section")).getPropertyValue("--accent").trim();
+  }
+  const color = cache.cor;
   ctx.beginPath();
-  data.forEach((v, i) => {
-    const x = i / Math.max(1, data.length - 1) * w, y = sparkY(v, hgt);
+  ys.forEach((y2, i) => {
+    const x = i / Math.max(1, ys.length - 1) * w, y = y2 / 2;
     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
   });
   ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
@@ -519,15 +583,35 @@ function drawSpark(id, data) {
 const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
 const gib = b => b == null ? null : b / 1073741824;
 // Mesmos limites do painel atual: aviso 70C, critico 85C.
+const _tempCls = {};
 function tempClass(el, t) {
+  const cls = t == null ? "temp-ok" : t >= 85 ? "temp-crit" : t >= 70 ? "temp-warn" : "temp-ok";
+  if (_tempCls[el.id] === cls) return;
+  _tempCls[el.id] = cls;
   el.classList.remove("temp-ok", "temp-warn", "temp-crit");
-  el.classList.add(t == null ? "temp-ok" : t >= 85 ? "temp-crit" : t >= 70 ? "temp-warn" : "temp-ok");
+  el.classList.add(cls);
 }
+const _barras = {};
 function setBar(id, pct, label) {
-  const bar = $(id);
-  bar.querySelector("i").style.width = (pct == null ? 0 : Math.min(100, Math.max(0, pct))) + "%";
-  bar.querySelector("b").textContent = label;
-  bar.classList.toggle("crit", pct != null && pct >= 92);
+  const largura = (pct == null ? 0 : Math.min(100, Math.max(0, pct))) + "%";
+  const crit = pct != null && pct >= 92;
+  let b = _barras[id];
+  if (!b) {
+    const bar = $(id);
+    b = _barras[id] = {bar, i: bar.querySelector("i"), rotulo: bar.querySelector("b"),
+                       largura: null, label: null, crit: null};
+  }
+  if (b.largura !== largura) { b.largura = largura; b.i.style.width = largura; }
+  if (b.label !== label) { b.label = label; b.rotulo.textContent = label; }
+  if (b.crit !== crit) { b.crit = crit; b.bar.classList.toggle("crit", crit); }
+}
+// Classe "critico" (cartao piscando) so mexe no DOM quando muda.
+const _critico = {};
+function toggleCritico(id, on) {
+  on = !!on;
+  if (_critico[id] === on) return;
+  _critico[id] = on;
+  $(id).classList.toggle("critico", on);
 }
 function rate(bps) {
   if (bps == null) return "--";
@@ -545,7 +629,13 @@ function clockTick() {
   const d = now.toLocaleDateString("pt-BR", {weekday: "long", day: "numeric", month: "long"});
   $("date").textContent = d.charAt(0).toUpperCase() + d.slice(1);
 }
-setInterval(clockTick, 250); clockTick();
+// Relogio: acorda 1x por segundo, alinhado a virada do segundo
+// (antes eram 4 acordadas/s reescrevendo relogio e data).
+function relogioLoop() {
+  clockTick();
+  setTimeout(relogioLoop, 1000 - (Date.now() % 1000) + 20);
+}
+relogioLoop();
 
 // ---- Configuracao (config.json ao lado do exe, via comandos Rust) ----
 let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
@@ -556,6 +646,7 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            alerta_celular_ligado: false, alerta_topico: ""};
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
+  for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
 }
 async function carregarCfg() {
@@ -718,7 +809,11 @@ function avaliarModoJogo(s) {
   mjSemJogo = jogando ? 0 : mjSemJogo + 1;
   const ativo = mjPrevia || (cfg.modo_jogo !== false &&
     (document.body.classList.contains("modo-jogo") ? mjSemJogo < 5 : mjComJogo >= 3));
-  document.body.classList.toggle("modo-jogo", !!ativo);
+  if (document.body.classList.contains("modo-jogo") !== !!ativo) {
+    document.body.classList.toggle("modo-jogo", !!ativo);
+    // Layout trocou: tamanho dos graficos sera relido no proximo desenho.
+    for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
+  }
   if (!ativo) return;
   const g = s.gpu;
   $("mj-fps-now").textContent = f.fps != null ? num(f.fps) : "--";
@@ -727,14 +822,14 @@ function avaliarModoJogo(s) {
   $("mj-gpu-name").textContent = g ? g.name.replace(/^AMD Radeon /, "AMD ") : "GPU";
   $("mj-gpu-temp").textContent = g && g.temperature_c != null ? num(g.temperature_c) + "°C" : "--°C";
   tempClass($("mj-gpu-temp"), g ? g.temperature_c : null);
-  $("mj-card-gpu").classList.toggle("critico", !!(cfg.avisos && g && g.temperature_c >= 85));
+  toggleCritico("mj-card-gpu", cfg.avisos && g && g.temperature_c >= 85);
   $("mj-gpu-sub").textContent = "carga " + (g ? num(g.usage_percent) : "--") + "% · " +
     (g && g.power_w != null ? num(g.power_w) + " W" : "-- W") +
     (g && g.hotspot_c != null ? " · hotspot " + num(g.hotspot_c) + "°C" : "");
   $("mj-cpu-name").textContent = (s.cpu_name || "CPU").replace(/\s+\d+-Core Processor/i, "").replace(/\s+Processor/i, "");
   $("mj-cpu-temp").textContent = s.cpu_temperature_c != null ? num(s.cpu_temperature_c) + "°C" : "--°C";
   tempClass($("mj-cpu-temp"), s.cpu_temperature_c);
-  $("mj-card-cpu").classList.toggle("critico", !!(cfg.avisos && s.cpu_temperature_c >= 85));
+  toggleCritico("mj-card-cpu", cfg.avisos && s.cpu_temperature_c >= 85);
   $("mj-cpu-sub").textContent = "carga " + num(s.cpu_percent) + "% · " +
     (s.cpu_power_w != null ? num(s.cpu_power_w) + " W" : "-- W") +
     (s.power_total_w != null ? " · total " + num(s.power_total_w) + " W" : "");
@@ -759,7 +854,7 @@ function beep() {
 }
 function avisoCritico(cardId, temp) {
   const critico = cfg.avisos && temp != null && temp >= 85;
-  $(cardId).classList.toggle("critico", !!critico);
+  toggleCritico(cardId, critico);
   const agora = Date.now();
   if (critico && cfg.som_aviso && agora - (criticoDesde[cardId] || 0) > 60000) {
     criticoDesde[cardId] = agora;
@@ -809,10 +904,12 @@ function render(s) {
   $("cpu-cores").textContent = s.cpu_cores ? s.cpu_cores + " threads" : "--";
   $("cpu-source").textContent = s.cpu_sensor_source === "msi-afterburner" ? "MSI Afterburner"
     : s.cpu_sensor_source === "hwinfo" ? "HWiNFO" : s.cpu_sensor_source || "--";
-  $("cpu-note").style.display = s.cpu_temperature_c == null ? "" : "none";
+  const cpuNota = s.cpu_temperature_c == null ? "" : "none";
+  if (_tempCls["cpu-nota"] !== cpuNota) { _tempCls["cpu-nota"] = cpuNota; $("cpu-note").style.display = cpuNota; }
 
   $("ram-pct").textContent = num(s.ram_used_percent) + "%";
-  $("ram-pct").style.color = s.ram_used_percent >= 92 ? "var(--crit)" : "var(--warn)";
+  const ramCor = s.ram_used_percent >= 92 ? "var(--crit)" : "var(--warn)";
+  if (_tempCls["ram-cor"] !== ramCor) { _tempCls["ram-cor"] = ramCor; $("ram-pct").style.color = ramCor; }
   setBar("ram-bar", s.ram_used_percent, num(s.ram_used_percent) + "%");
   $("ram-used").textContent = num(s.ram_used_gib, 1) + " GB";
   $("ram-free").textContent = num(s.ram_total_gib - s.ram_used_gib, 1) + " GB";
@@ -857,6 +954,10 @@ function render(s) {
     const rs = kwh => "R$ " + num(kwh * cfg.tarifa_kwh, 2);
     $("power-hoje-mes").innerHTML = rs(en.hoje_kwh) + " <small>/</small> " + rs(en.mes_kwh) +
       " <small>(" + num(en.mes_kwh, 2) + " kWh)</small>";
+    if (!$("config").classList.contains("aberto")) {
+      // Resumo detalhado so aparece nas configuracoes: nao montar
+      // o HTML dele a cada segundo com a tela fechada.
+    } else {
     const desde = en.desde_unix
       ? new Date(en.desde_unix * 1000).toLocaleDateString("pt-BR")
       : "agora";
@@ -865,6 +966,7 @@ function render(s) {
       "semana <b>" + rs(en.semana_kwh) + "</b> (" + num(en.semana_kwh, 2) + " kWh) · " +
       "mês <b>" + rs(en.mes_kwh) + "</b> (" + num(en.mes_kwh, 2) + " kWh). " +
       "Contando desde " + desde + ", só com o painel aberto.";
+    }
   }
 
   pushHist("gpu", g ? g.usage_percent : null);
@@ -873,7 +975,7 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.1.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.1.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
 }
 
@@ -899,7 +1001,7 @@ if (window.__TAURI__ && window.__TAURI__.event) {
 
 let busy = false;
 async function tick() {
-  if (busy) return;
+  if (busy || document.hidden) return;
   busy = true;
   try {
     render(JSON.parse(await invoke("get_snapshot")));
@@ -911,6 +1013,7 @@ async function tick() {
 }
 setTimeout(tick, 400);
 setInterval(tick, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 </script>
 </body>
 </html>
