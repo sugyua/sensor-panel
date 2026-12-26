@@ -85,8 +85,8 @@ ok(animacaoDeveRodar({...base, descanso: true}) === false, "descanso: pausa");
 ok(animacaoDeveRodar({...base, escurecimento: 50}) === false, "escurecido forte: pausa");
 ok(animacaoDeveRodar({...base, escurecimento: 25}) === true, "noturno leve: continua");
 ok(animacaoDeveRodar({...base, ligada: false}) === false, "config desligada: nao anima");
-ok(animacaoDeveRodar({...base, movimentoReduzido: true}) === false,
-   "prefers-reduced-motion: nao anima");
+ok(animacaoDeveRodar({...base, movimentoReduzido: true}) === true,
+   "1.5.3: config do painel manda mais que o movimento reduzido");
 ok(fracaoRolagem(1500, 1000) === 0.5 && fracaoRolagem(3000, 1000) === 1 &&
    fracaoRolagem(500, null) === 0, "fracao de rolagem limitada a 0..1");
 
@@ -171,7 +171,7 @@ ok(html.includes("referencias: [16.7, 33.3]"), "referencias 16,7/33,3ms no grafi
 ok(html.includes("frame time (mediana)"), "rotulo honesto da mediana");
 ok(html.includes("estadoMotorTexto"), "estado do motor no rodape");
 ok(html.includes("anim.erros++"), "erro de desenho nao mata o motor");
-ok(html.includes("Sensor Panel 1.5.2"), "versao 1.5.2 na tela");
+ok(html.includes("Sensor Panel 1.5.3"), "versao 1.5.3 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes de animacoes passaram");

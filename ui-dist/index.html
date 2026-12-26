@@ -473,19 +473,14 @@
   }
   /* 1.5.0: animacoes fluidas. Fade curto nas trocas de tela e
      barras acompanhando o tick de 1s sem tranco. Desligavel nas
-     Configuracoes (body.sem-animacao) e respeita o
-     prefers-reduced-motion do sistema/WebView. */
+     Configuracoes (body.sem-animacao). 1.5.3: a config manda
+     mais que o prefers-reduced-motion (ver animacaoDeveRodar). */
   @keyframes painel-fade { from { opacity: 0; } to { opacity: 1; } }
   main, body.modo-jogo #modo-jogo { animation: painel-fade .25s ease; }
   #resumo-sessao.aberto, #descanso.aberto { animation: painel-fade .25s ease; }
   body:not(.sem-animacao) .bar > i { transition: width .95s linear, background .3s; }
   body.sem-animacao *, body.sem-animacao *::before, body.sem-animacao *::after {
     animation-duration: .01ms !important; transition-duration: .01ms !important;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: .01ms !important; transition-duration: .01ms !important;
-    }
   }
   @media (max-width: 760px), (max-aspect-ratio: 3/4) {
     #descanso-relogio { font-size: 4.6rem; }
@@ -640,7 +635,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.5.2 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.5.3 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -721,7 +716,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.5.2.</span>
+      <span id="update-status">Versão atual 1.5.3.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1162,10 +1157,14 @@ function escalaFrametime(tetoAtual, maior, segundosCalmo) {
   return tetoAtual;
 }
 // Motor de animacao: so roda com a janela visivel, animacao
-// ligada, sem movimento reduzido e fora do descanso/escurecido.
+// ligada e fora do descanso/escurecido. 1.5.3: a config do
+// painel manda mais que o prefers-reduced-motion do Windows —
+// no PC do Marcio o WebView2 reporta movimento reduzido (efeitos
+// visuais personalizados) e a animacao que ele pediu nunca
+// ligava. Quem nao quer animacao desliga nas Configuracoes.
 function animacaoDeveRodar(estado) {
   return !!(estado.ligada && estado.rafDisponivel &&
-            !estado.movimentoReduzido && estado.visivel &&
+            estado.visivel &&
             !estado.descanso && estado.escurecimento < 50);
 }
 // Fracao do segundo desde o ultimo snapshot (rolagem das cargas).
@@ -1533,7 +1532,6 @@ function animLoop(agora, viaRaf) {
 // os graficos estao rolando ou por que estao pausados.
 function estadoMotorTexto() {
   if (cfg.animacoes_fluidas === false) return "animações desligadas";
-  if (movimentoReduzido()) return "animações pausadas (movimento reduzido)";
   if (_descansoAberto || _dimAtual >= 50) return "animações pausadas";
   if (anim.erros > 0) return "animação com erro: " + anim.ultimoErro;
   if (anim.reserva) return "gráficos rolando (reserva 30fps)";
@@ -1623,7 +1621,7 @@ function aplicarCfg() {
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
   document.body.classList.toggle("sem-animacao",
-    cfg.animacoes_fluidas === false || movimentoReduzido());
+    cfg.animacoes_fluidas === false);
   aplicarPixelShift();
   atualizarMotorAnimacao();
 }
@@ -2200,7 +2198,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.5.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.5.3 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);

@@ -16,6 +16,12 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.3 — animação ligada de verdade
+
+- A configuração do painel manda mais que o `prefers-reduced-motion`
+  que o WebView2 reportava (efeitos visuais personalizados do
+  Windows): com "Animações fluidas" ligada, os gráficos rolam.
+
 ## Novidades da 1.5.2 — estado da animação no rodapé
 
 - O rodapé mostra se os gráficos estão rolando ou por que estão
