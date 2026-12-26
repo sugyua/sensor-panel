@@ -44,7 +44,7 @@ ok(sparkYEscala(0, h, teto) <= h, "zero embaixo, dentro do canvas");
 // Estrutura: rotulo + canvas no cartao FPS, alimentado no modo jogo.
 ok(html.includes('id="mj-ft-spark"') && html.includes('id="mj-ft"'),
    "cartao FPS tem rotulo e grafico de frame time");
-ok(/drawSpark\("mj-ft-spark", hist\.ft, frametimeTeto\(hist\.ft\)\)/.test(html),
+ok(/drawSpark\("mj-ft-spark", hist\.ft, frametimeTeto\(hist\.ft\),/.test(html),
    "grafico desenhado com teto adaptativo");
 ok(/hist\.ft\.length = 0/.test(html), "historico zera ao trocar de jogo");
 

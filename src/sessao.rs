@@ -1,5 +1,7 @@
-//! Sessao de jogo (1.2.0, itens 1-2 do lote A): frame time real
-//! frame a frame, 1%/0,1% low, stutters e o resumo ao fechar o jogo.
+//! Sessao de jogo (1.2.0, itens 1-2 do lote A; historico por jogo
+//! na 1.3.0, item 4 do lote B): frame time real frame a frame,
+//! 1%/0,1% low, stutters, o resumo ao fechar o jogo e o historico
+//! de sessoes por nome de jogo (historico-jogos.json).
 //!
 //! Fonte do frame a frame: o anel `dwStatFrameTimeBuf[1024]` do RTSS
 //! (memoria compartilhada, sem admin e sem programa novo). Cada
@@ -253,6 +255,10 @@ impl SessaoAtual {
             frames_capturados: self.frames_ms.len() as u64,
             fonte_frame_time: self.fonte_frame_time().to_string(),
             nova: true,
+            hist_primeira_sessao: None,
+            hist_sessoes_anteriores: None,
+            hist_melhor_fps_medio: None,
+            hist_melhor_one_percent_low: None,
         })
     }
 }
@@ -282,12 +288,23 @@ pub struct ResumoSessao {
     /// True so na sessao que acabou de fechar neste processo (a tela
     /// de resumo aparece uma vez); vinda do arquivo, false.
     pub nova: bool,
+    /// Comparacao com o historico do mesmo jogo (1.3.0 item 4),
+    /// calculada ANTES de guardar esta sessao: true = primeira
+    /// sessao registrada deste jogo; None = resumo antigo/sem
+    /// historico (a tela nao inventa comparacao).
+    pub hist_primeira_sessao: Option<bool>,
+    /// Quantas sessoes anteriores deste jogo havia no historico.
+    pub hist_sessoes_anteriores: Option<u64>,
+    /// Melhor FPS medio das sessoes anteriores deste jogo.
+    pub hist_melhor_fps_medio: Option<f64>,
+    /// Melhor 1% low das sessoes anteriores deste jogo.
+    pub hist_melhor_one_percent_low: Option<f64>,
 }
 
 impl ResumoSessao {
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"jogo\":\"{}\",\"inicio_unix\":{},\"fim_unix\":{},\"duracao_segundos\":{:.0},\"fps_medio\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"gpu_temp_max_c\":{},\"cpu_temp_max_c\":{},\"potencia_media_w\":{},\"custo_rs\":{},\"tarifa_kwh\":{},\"stutters\":{},\"frames_capturados\":{},\"fonte_frame_time\":\"{}\",\"nova\":{}}}",
+            "{{\"jogo\":\"{}\",\"inicio_unix\":{},\"fim_unix\":{},\"duracao_segundos\":{:.0},\"fps_medio\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"gpu_temp_max_c\":{},\"cpu_temp_max_c\":{},\"potencia_media_w\":{},\"custo_rs\":{},\"tarifa_kwh\":{},\"stutters\":{},\"frames_capturados\":{},\"fonte_frame_time\":\"{}\",\"nova\":{},\"hist_primeira_sessao\":{},\"hist_sessoes_anteriores\":{},\"hist_melhor_fps_medio\":{},\"hist_melhor_one_percent_low\":{}}}",
             json_escape(&self.jogo),
             self.inicio_unix,
             self.fim_unix,
@@ -304,6 +321,15 @@ impl ResumoSessao {
             self.frames_capturados,
             json_escape(&self.fonte_frame_time),
             self.nova,
+            match self.hist_primeira_sessao {
+                Some(v) => v.to_string(),
+                None => "null".to_string(),
+            },
+            self.hist_sessoes_anteriores
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "null".into()),
+            opt_f64(self.hist_melhor_fps_medio, 1),
+            opt_f64(self.hist_melhor_one_percent_low, 1),
         )
     }
 
@@ -329,8 +355,164 @@ impl ResumoSessao {
             fonte_frame_time: cfg_str(text, "fonte_frame_time")
                 .unwrap_or_else(|| "amostras-1s".into()),
             nova: false,
+            hist_primeira_sessao: if text.contains("\"hist_primeira_sessao\":true") {
+                Some(true)
+            } else if text.contains("\"hist_primeira_sessao\":false") {
+                Some(false)
+            } else {
+                None
+            },
+            hist_sessoes_anteriores: cfg_num(text, "hist_sessoes_anteriores")
+                .map(|v| v as u64),
+            hist_melhor_fps_medio: cfg_num(text, "hist_melhor_fps_medio"),
+            hist_melhor_one_percent_low: cfg_num(text, "hist_melhor_one_percent_low"),
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Historico por jogo (1.3.0 item 4): sessoes guardadas por nome do
+// jogo (como vem do RTSS, sem inventar nome bonito), em
+// historico-jogos.json ao lado do exe. Limite de crescimento:
+// ultimas 20 sessoes por jogo e no maximo 50 jogos (os de sessao
+// mais recente ficam); o arquivo nao cresce sem fim.
+// ---------------------------------------------------------------------------
+
+pub const HISTORICO_MAX_SESSOES_POR_JOGO: usize = 20;
+pub const HISTORICO_MAX_JOGOS: usize = 50;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HistoricoJogos {
+    /// Sessoes em ordem cronologica (mais antiga primeiro).
+    pub sessoes: Vec<ResumoSessao>,
+}
+
+impl HistoricoJogos {
+    /// Preenche a comparacao do resumo com as sessoes ANTERIORES do
+    /// mesmo jogo e guarda a sessao no historico (com os limites).
+    /// A comparacao e honesta: primeira sessao nao compara com nada.
+    pub fn registrar(&mut self, resumo: &mut ResumoSessao) {
+        let anteriores: Vec<&ResumoSessao> = self
+            .sessoes
+            .iter()
+            .filter(|r| r.jogo == resumo.jogo)
+            .collect();
+        resumo.hist_sessoes_anteriores = Some(anteriores.len() as u64);
+        resumo.hist_primeira_sessao = Some(anteriores.is_empty());
+        resumo.hist_melhor_fps_medio = anteriores
+            .iter()
+            .filter_map(|r| r.fps_medio)
+            .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+        resumo.hist_melhor_one_percent_low = anteriores
+            .iter()
+            .filter_map(|r| r.one_percent_low)
+            .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+        let mut guardado = resumo.clone();
+        guardado.nova = false;
+        self.sessoes.push(guardado);
+        self.aplicar_limites();
+    }
+
+    fn aplicar_limites(&mut self) {
+        // Ultimas N sessoes por jogo.
+        let mut contagem: std::collections::HashMap<String, usize> = Default::default();
+        let mut manter = vec![true; self.sessoes.len()];
+        for (i, r) in self.sessoes.iter().enumerate().rev() {
+            let n = contagem.entry(r.jogo.clone()).or_insert(0);
+            *n += 1;
+            if *n > HISTORICO_MAX_SESSOES_POR_JOGO {
+                manter[i] = false;
+            }
+        }
+        let mut i = 0;
+        self.sessoes.retain(|_| {
+            let m = manter[i];
+            i += 1;
+            m
+        });
+        // No maximo N jogos: ficam os de sessao mais recente.
+        let mut ultimos: Vec<(u64, String)> = Vec::new();
+        for r in &self.sessoes {
+            match ultimos.iter_mut().find(|(_, j)| *j == r.jogo) {
+                Some(e) => e.0 = e.0.max(r.fim_unix),
+                None => ultimos.push((r.fim_unix, r.jogo.clone())),
+            }
+        }
+        if ultimos.len() > HISTORICO_MAX_JOGOS {
+            ultimos.sort_by(|a, b| b.0.cmp(&a.0));
+            let ficam: std::collections::HashSet<String> = ultimos
+                .into_iter()
+                .take(HISTORICO_MAX_JOGOS)
+                .map(|(_, j)| j)
+                .collect();
+            self.sessoes.retain(|r| ficam.contains(&r.jogo));
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let itens: Vec<String> = self.sessoes.iter().map(|r| r.to_json()).collect();
+        format!(
+            "{{\"versao\":1,\"max_sessoes_por_jogo\":{},\"max_jogos\":{},\"sessoes\":[{}]}}\n",
+            HISTORICO_MAX_SESSOES_POR_JOGO,
+            HISTORICO_MAX_JOGOS,
+            itens.join(",")
+        )
+    }
+
+    /// Le o historico-jogos.json (tolerante: lixo = vazio; sessao
+    /// invalida e pulada, as outras ficam).
+    pub fn parse(text: &str) -> HistoricoJogos {
+        let mut sessoes = Vec::new();
+        for objeto in objetos_json(text) {
+            // O objeto de fora (com "sessoes") tambem aparece na
+            // varredura; ele nao tem "jogo" proprio no nivel dele...
+            // na verdade o parser de campos acharia o primeiro jogo
+            // de dentro. Por isso so aceita objeto sem "sessoes".
+            if objeto.contains("\"sessoes\"") {
+                continue;
+            }
+            if let Some(r) = ResumoSessao::parse(&objeto) {
+                sessoes.push(r);
+            }
+        }
+        sessoes.sort_by_key(|r| r.fim_unix);
+        let mut h = HistoricoJogos { sessoes };
+        h.aplicar_limites();
+        h
+    }
+}
+
+/// Objetos {...} de um JSON, respeitando strings e aninhamento
+/// (devolve tambem os objetos internos; quem chama filtra).
+fn objetos_json(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut pilha: Vec<usize> = Vec::new();
+    let mut em_string = false;
+    let mut escape = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if em_string {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                em_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => em_string = true,
+            b'{' => pilha.push(i),
+            b'}' => {
+                if let Some(inicio) = pilha.pop() {
+                    out.push(text[inicio..=i].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -421,5 +603,76 @@ mod tests {
         assert_eq!(r.fonte_frame_time, "amostras-1s");
         assert_eq!(r.custo_rs, None); // sem potencia, sem custo inventado
         assert_eq!(r.gpu_temp_max_c, None);
+    }
+    fn resumo(jogo: &str, fim: u64, fps: f64, low: f64) -> ResumoSessao {
+        ResumoSessao {
+            jogo: jogo.into(),
+            inicio_unix: fim - 3600,
+            fim_unix: fim,
+            duracao_segundos: 3600.0,
+            fps_medio: Some(fps),
+            one_percent_low: Some(low),
+            zero_one_percent_low: None,
+            gpu_temp_max_c: None,
+            cpu_temp_max_c: None,
+            potencia_media_w: None,
+            custo_rs: None,
+            tarifa_kwh: 1.2298,
+            stutters: 0,
+            frames_capturados: 0,
+            fonte_frame_time: "rtss-anel".into(),
+            nova: true,
+            hist_primeira_sessao: None,
+            hist_sessoes_anteriores: None,
+            hist_melhor_fps_medio: None,
+            hist_melhor_one_percent_low: None,
+        }
+    }
+
+    #[test]
+    fn historico_primeira_sessao_e_comparacao() {
+        let mut h = HistoricoJogos::default();
+        let mut r1 = resumo("coroq-engine.exe", 10000, 90.0, 40.0);
+        h.registrar(&mut r1);
+        assert_eq!(r1.hist_primeira_sessao, Some(true));
+        assert_eq!(r1.hist_sessoes_anteriores, Some(0));
+        assert_eq!(r1.hist_melhor_fps_medio, None); // nao inventa comparacao
+        let mut r2 = resumo("coroq-engine.exe", 20000, 95.0, 35.0);
+        h.registrar(&mut r2);
+        assert_eq!(r2.hist_primeira_sessao, Some(false));
+        assert_eq!(r2.hist_sessoes_anteriores, Some(1));
+        assert_eq!(r2.hist_melhor_fps_medio, Some(90.0));
+        assert_eq!(r2.hist_melhor_one_percent_low, Some(40.0));
+        // Outro jogo nao mistura.
+        let mut r3 = resumo("outro.exe", 30000, 60.0, 30.0);
+        h.registrar(&mut r3);
+        assert_eq!(r3.hist_primeira_sessao, Some(true));
+        // Ida e volta pelo arquivo, com nome como veio do RTSS.
+        let lido = HistoricoJogos::parse(&h.to_json());
+        assert_eq!(lido.sessoes.len(), 3);
+        assert_eq!(lido.sessoes[0].jogo, "coroq-engine.exe");
+        assert!(!lido.sessoes[0].nova);
+        assert_eq!(HistoricoJogos::parse("lixo").sessoes.len(), 0);
+    }
+
+    #[test]
+    fn historico_limite_de_crescimento() {
+        let mut h = HistoricoJogos::default();
+        for i in 0..30u64 {
+            h.registrar(&mut resumo("jogo.exe", 10000 + i * 100, 90.0, 40.0));
+        }
+        assert_eq!(h.sessoes.len(), HISTORICO_MAX_SESSOES_POR_JOGO);
+        // Ficam as mais recentes.
+        assert_eq!(h.sessoes.last().unwrap().fim_unix, 10000 + 29 * 100);
+        // Teto de jogos diferentes.
+        let mut h2 = HistoricoJogos::default();
+        for i in 0..60u64 {
+            h2.registrar(&mut resumo(&format!("jogo{i}.exe"), 10000 + i * 100, 90.0, 40.0));
+        }
+        let jogos: std::collections::HashSet<&str> =
+            h2.sessoes.iter().map(|r| r.jogo.as_str()).collect();
+        assert_eq!(jogos.len(), HISTORICO_MAX_JOGOS);
+        assert!(jogos.contains("jogo59.exe")); // mais recente fica
+        assert!(!jogos.contains("jogo0.exe")); // mais antigo sai
     }
 }

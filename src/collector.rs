@@ -3,9 +3,10 @@
 //! sem duplicar leitura de sensor.
 
 use crate::win;
-use crate::sessao::{ResumoSessao, SessaoAtual};
+use crate::sessao::{HistoricoJogos, ResumoSessao, SessaoAtual};
 use crate::{
-    find_exact, find_hwinfo, frametime_ms, pick_network_interface, plausible_power, plausible_temp,
+    find_exact, find_hwinfo, frametime_ms, pick_network_interface, plausible_clock_mhz,
+    plausible_fan_rpm, plausible_power, plausible_temp,
     pmlog, pmlog_value, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
     NetworkInfo, SharedReading, Snapshot, RTSS_ANEL_TAMANHO,
 };
@@ -44,6 +45,9 @@ pub struct Collector {
     /// Leituras seguidas sem jogo fresco (fim de sessao com 5).
     sem_jogo_seguidos: u32,
     ultima_sessao: Option<ResumoSessao>,
+    /// Historico de sessoes por jogo (1.3.0 item 4), guardado em
+    /// historico-jogos.json pela interface.
+    historico: HistoricoJogos,
     /// Tarifa da config para o custo da sessao (R$/kWh).
     tarifa_kwh: f64,
 }
@@ -74,6 +78,7 @@ impl Collector {
             anel_pos_anterior: None,
             sem_jogo_seguidos: 0,
             ultima_sessao: None,
+            historico: HistoricoJogos::default(),
             tarifa_kwh: crate::Config::default().tarifa_kwh,
         }
     }
@@ -115,6 +120,15 @@ impl Collector {
 
     /// Restaura a ultima sessao guardada em arquivo (nova=false:
     /// nao reabre a tela de resumo ao reiniciar o painel).
+    pub fn historico(&self) -> &HistoricoJogos {
+        &self.historico
+    }
+
+    /// Restaura o historico guardado em arquivo (1.3.0 item 4).
+    pub fn set_historico(&mut self, historico: HistoricoJogos) {
+        self.historico = historico;
+    }
+
     pub fn set_ultima_sessao(&mut self, resumo: Option<ResumoSessao>) {
         self.ultima_sessao = resumo.map(|mut r| {
             r.nova = false;
@@ -134,7 +148,12 @@ impl Collector {
     fn encerrar_sessao(&mut self) {
         if let (Some(sessao), Some(inicio)) = (self.sessao.take(), self.sessao_inicio.take()) {
             let duracao = inicio.elapsed().as_secs_f64();
-            if let Some(resumo) = sessao.finalizar(duracao, Self::agora_unix(), self.tarifa_kwh) {
+            if let Some(mut resumo) =
+                sessao.finalizar(duracao, Self::agora_unix(), self.tarifa_kwh)
+            {
+                // Historico por jogo (item 4): compara com as
+                // sessoes anteriores do mesmo jogo e guarda esta.
+                self.historico.registrar(&mut resumo);
                 self.ultima_sessao = Some(resumo);
             }
         }
@@ -490,6 +509,24 @@ impl Collector {
                 }
             }
         }
+        // Clock e ventoinha da CPU (1.3.0 item 7): mesma fonte da
+        // temperatura (Afterburner/HWiNFO). Sem fonte, None ("--"):
+        // o clock base do sistema nao entra, seria numero parado.
+        let mut cpu_clock_mhz = find_exact(ab_readings, &["cpu clock"])
+            .and_then(|r| plausible_clock_mhz(r.value));
+        if cpu_clock_mhz.is_none() {
+            cpu_clock_mhz = find_hwinfo(hw_readings, &["cpu", "clock"], &["gpu"], "mhz")
+                .and_then(|r| plausible_clock_mhz(r.value));
+        }
+        let mut cpu_fan_rpm = find_exact(
+            ab_readings,
+            &["cpu fan tachometer", "cpu fan speed", "cpu fan"],
+        )
+        .and_then(|r| plausible_fan_rpm(r.value));
+        if cpu_fan_rpm.is_none() {
+            cpu_fan_rpm = find_hwinfo(hw_readings, &["cpu", "fan"], &["gpu"], "rpm")
+                .and_then(|r| plausible_fan_rpm(r.value));
+        }
         if cpu_temperature_c.is_none() {
             notes.push(
                 "cpu_temperature_c: sem fonte aberta (Afterburner na mesma sessao ou HWiNFO); igual ao painel atual"
@@ -567,6 +604,8 @@ impl Collector {
             cpu_cores: self.sys.cpus().len(),
             cpu_temperature_c,
             cpu_power_w,
+            cpu_clock_mhz,
+            cpu_fan_rpm,
             cpu_sensor_source,
             ram_total_bytes: self.sys.total_memory(),
             ram_used_bytes: self.sys.used_memory(),

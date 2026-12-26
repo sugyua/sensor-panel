@@ -135,7 +135,10 @@ ok(stats.querySelector === 0 && stats.classOps === 0 && stats.styleWrites === 0,
    "tick sem mudanca: sem querySelector/classe/estilo");
 resetStats();
 renderFn(snapshot(true));          // poucos valores mudaram
-ok(stats.textWrites > 0 && stats.textWrites < 28,
+// 1.3.0: linhas secundarias (clocks/ventoinhas) e cartao Memoria
+// sao textos novos legitimos quando o valor muda; o limite sobe
+// de 28 para 32, mas tick parado continua com 0 escritas (acima).
+ok(stats.textWrites > 0 && stats.textWrites < 32,
    "tick com mudanca: so o que mudou escreve (" + stats.textWrites + " textos)");
 renderFn(snapshot(true));          // entra no modo jogo (3 leituras)
 resetStats();

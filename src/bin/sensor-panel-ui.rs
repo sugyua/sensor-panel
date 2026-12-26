@@ -7,6 +7,7 @@
 //!   recordes-rust.json maximos persistentes
 //!   consumo.json       conta de luz acumulada por dia (1.1.0)
 //!   ultima-sessao.json resumo da ultima sessao de jogo (1.2.0)
+//!   historico-jogos.json sessoes por jogo, ultimas 20/jogo (1.3.0)
 //!   atualizacao/       preparo/backup da atualizacao (1.1.0)
 //! Servidor do celular: desligado por padrao, so rede local, com
 //! senha; o QR leva so a URL.
@@ -726,6 +727,13 @@ fn main() {
                     .ok()
                     .and_then(|t| sensor_core::sessao::ResumoSessao::parse(&t)),
             );
+            // Historico por jogo (1.3.0 item 4).
+            let historico_path = exe_dir().join("historico-jogos.json");
+            collector.set_historico(
+                std::fs::read_to_string(&historico_path)
+                    .map(|t| sensor_core::sessao::HistoricoJogos::parse(&t))
+                    .unwrap_or_default(),
+            );
             let mut sessao_guardada_unix: u64 = collector
                 .ultima_sessao()
                 .map(|r| r.fim_unix)
@@ -804,6 +812,10 @@ fn main() {
                                     &sessao_path,
                                     format!("{}\n", r.to_json()),
                                 );
+                                let _ = std::fs::write(
+                                    &historico_path,
+                                    collector.historico().to_json(),
+                                );
                             }
                         }
                         let json = processar(
@@ -828,6 +840,10 @@ fn main() {
                                     let _ = std::fs::write(
                                         &sessao_path,
                                         format!("{}\n", r.to_json()),
+                                    );
+                                    let _ = std::fs::write(
+                                        &historico_path,
+                                        collector.historico().to_json(),
                                     );
                                 }
                             }

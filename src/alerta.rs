@@ -162,6 +162,8 @@ mod tests {
             cpu_cores: 12,
             cpu_temperature_c: cpu_t,
             cpu_power_w: None,
+            cpu_clock_mhz: None,
+            cpu_fan_rpm: None,
             cpu_sensor_source: None,
             ram_total_bytes: 1,
             ram_used_bytes: 0,

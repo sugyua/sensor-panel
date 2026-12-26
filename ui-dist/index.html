@@ -262,7 +262,7 @@
   .mj-num { font-size: 5.3rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .mj-num small { font-size: 1.55rem; font-weight: 700; color: var(--muted); letter-spacing: .1em; }
   .mj-sub { font-size: 1.3rem; font-weight: 600; margin-top: .5rem; font-variant-numeric: tabular-nums;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .mj-sub small { color: var(--muted); font-weight: 500; }
   /* 1.1.3: grafico do modo jogo cresce e preenche o vazio do
      cartao (antes era uma faixinha de 1.55rem perdida embaixo). */
@@ -371,6 +371,72 @@
   #update-erro { display: none; color: var(--crit); font-weight: 700;
                  overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
   footer { align-items: center; }
+
+  /* 1.3.0 item 5: layouts do modo jogo (Configuracoes, persistente).
+     Padrao = 3 cartoes (o de sempre). fps = so FPS/frame time;
+     fps-gpu = 2 cartoes; completo = FPS/GPU/CPU/Memoria. */
+  #modo-jogo .mj-memoria { --accent: #fbbf24; display: none; }
+  html[data-tema="daltonico"] #modo-jogo .mj-memoria { --accent: #facc15; }
+  /* 1.3.0 item 7: linha secundaria clocks/ventoinhas no modo jogo. */
+  .mj-secundaria { font-size: 1.02rem; color: var(--muted); font-weight: 600;
+                   margin-top: .3rem; white-space: nowrap; overflow: hidden;
+                   text-overflow: ellipsis; max-width: 100%;
+                   font-variant-numeric: tabular-nums; }
+  /* 1.3.0 item 6: legenda das marcas de eventos nos graficos. */
+  .mj-legenda, .legenda-eventos { font-size: .72rem; color: var(--muted);
+                   margin-top: .45rem; white-space: nowrap; overflow: hidden;
+                   text-overflow: ellipsis; max-width: 100%; }
+  .mj-legenda i, .legenda-eventos i { display: inline-block; width: .2rem;
+                   height: .78rem; border-radius: .1rem; margin: 0 .3rem 0 .7rem;
+                   vertical-align: -0.12rem; }
+  .mj-legenda i:first-child, .legenda-eventos i:first-child { margin-left: 0; }
+  .legenda-eventos { font-size: .66rem; margin-top: .35rem; }
+  #rs-historico { font-size: 1rem; font-weight: 600; margin-top: .8rem;
+                  font-variant-numeric: tabular-nums; }
+  body[data-mj-layout="fps"] #modo-jogo { grid-template-columns: 1fr; }
+  body[data-mj-layout="fps"] #modo-jogo .mj-gpu,
+  body[data-mj-layout="fps"] #modo-jogo .mj-cpu { display: none; }
+  body[data-mj-layout="fps"] .mj-num { font-size: 7.4rem; }
+  body[data-mj-layout="fps"] .mj-sub { font-size: 1.5rem; }
+  body[data-mj-layout="fps-gpu"] #modo-jogo { grid-template-columns: 1.25fr 1fr; }
+  body[data-mj-layout="fps-gpu"] #modo-jogo .mj-cpu { display: none; }
+  body[data-mj-layout="completo"] #modo-jogo {
+    grid-template-columns: 1.15fr 1fr 1fr 1fr; }
+  body[data-mj-layout="completo"] #modo-jogo .mj-memoria { display: flex; }
+  body[data-mj-layout="completo"] .mj-num { font-size: 3.9rem; }
+  body[data-mj-layout="completo"] .mj-sub { font-size: 1.02rem; }
+  body[data-mj-layout="completo"] .mj-secundaria { font-size: .88rem; }
+  body[data-mj-layout="completo"] #modo-jogo h2 { font-size: 1.02rem; }
+  body[data-mj-layout="completo"] .mj-ft-rotulo { font-size: .98rem; }
+  @media (max-height: 540px) {
+    body[data-mj-layout="fps"] .mj-num { font-size: 6.6rem; }
+    body[data-mj-layout="completo"] .mj-num { font-size: 3.35rem; }
+    body[data-mj-layout="completo"] .mj-sub { font-size: .92rem; }
+    .mj-secundaria { font-size: .95rem; margin-top: .22rem; }
+    #rs-historico { font-size: .95rem; margin-top: .55rem; }
+  }
+  @media (max-width: 1050px) {
+    body[data-mj-layout="fps"] #modo-jogo {
+      grid-template-columns: 1fr; grid-template-rows: 1fr; }
+    body[data-mj-layout="fps"] #modo-jogo .mj-fps { grid-column: auto; }
+    body[data-mj-layout="fps-gpu"] #modo-jogo {
+      grid-template-columns: 1.15fr 1fr; grid-template-rows: 1fr; }
+    body[data-mj-layout="fps-gpu"] #modo-jogo .mj-fps { grid-column: auto; }
+    body[data-mj-layout="completo"] #modo-jogo {
+      grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+    body[data-mj-layout="completo"] #modo-jogo .mj-fps { grid-column: auto; }
+  }
+  @media (max-width: 760px), (max-aspect-ratio: 3/4) {
+    body[data-mj-layout="fps"] #modo-jogo { grid-template-rows: 1fr; }
+    body[data-mj-layout="fps"] .mj-num { font-size: 5.2rem; }
+    body[data-mj-layout="fps-gpu"] #modo-jogo {
+      grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+    body[data-mj-layout="completo"] #modo-jogo {
+      grid-template-columns: 1fr; grid-template-rows: repeat(4, minmax(0, 1fr)); }
+    body[data-mj-layout="completo"] .mj-num { font-size: 2.45rem; }
+    body[data-mj-layout="completo"] .mj-sub { font-size: .92rem; }
+    body[data-mj-layout="completo"] .mj-spark { min-height: .5rem; }
+  }
 </style>
 </head>
 <body>
@@ -450,6 +516,7 @@
     </div>
     <div id="disks"></div>
     <div class="recordes" id="recordes">Recordes: --</div>
+    <div class="legenda-eventos" title="Marcas nos gráficos de 5 min: travada do jogo, temperatura crítica e ping alto; somem com a janela do gráfico"><i style="background:#facc15"></i>stutter<i style="background:#f87171"></i>temp. crítica ≥85°C<i style="background:#38bdf8"></i>ping &gt;100 ms</div>
   </section>
 </main>
 <div id="modo-jogo">
@@ -460,11 +527,13 @@
     <div class="mj-ft-rotulo" id="mj-ft-rotulo"
          title="Frame time frame a frame (anel do RTSS)"><span id="mj-ft-nome">frame time </span><span id="mj-ft">--</span> <small>ms</small></div>
     <div class="mj-spark"><canvas id="mj-ft-spark"></canvas></div>
+    <div class="mj-legenda" title="Marcas nos gráficos: travada do jogo, temperatura crítica e ping alto; somem com a janela do gráfico"><i style="background:#facc15"></i>stutter<i style="background:#f87171"></i>temp. crítica ≥85°C<i style="background:#38bdf8"></i>ping &gt;100 ms</div>
   </section>
   <section class="mj-gpu" id="mj-card-gpu">
     <h2 id="mj-gpu-name">GPU</h2>
     <div class="mj-num temp-ok" id="mj-gpu-temp">--°C</div>
     <div class="mj-sub" id="mj-gpu-sub">carga --% · -- W</div>
+    <div class="mj-secundaria" id="mj-gpu-sec">clock -- · ventoinha --</div>
     <div class="mj-mem"><span class="lbl">VRAM</span>
       <div class="bar" id="mj-vram-bar"><i></i><b>--</b></div></div>
     <div class="mj-spark"><canvas id="mj-gpu-spark"></canvas></div>
@@ -473,9 +542,19 @@
     <h2 id="mj-cpu-name">CPU</h2>
     <div class="mj-num temp-ok" id="mj-cpu-temp">--°C</div>
     <div class="mj-sub" id="mj-cpu-sub">carga --% · -- W</div>
+    <div class="mj-secundaria" id="mj-cpu-sec">clock -- · ventoinha --</div>
     <div class="mj-mem"><span class="lbl">RAM</span>
       <div class="bar" id="mj-ram-bar"><i></i><b>--</b></div></div>
     <div class="mj-spark"><canvas id="mj-cpu-spark"></canvas></div>
+  </section>
+  <section class="mj-memoria" id="mj-card-mem">
+    <h2>Memória</h2>
+    <div class="mj-num" id="mj-mem-pct" style="color:var(--warn)">--%</div>
+    <div class="mj-sub" id="mj-mem-sub">RAM -- / -- GB</div>
+    <div class="mj-secundaria" id="mj-mem-vram">VRAM --</div>
+    <div class="mj-mem"><span class="lbl">RAM</span>
+      <div class="bar" id="mj-mem-bar"><i></i><b>--</b></div></div>
+    <div class="mj-spark"><canvas id="mj-mem-spark"></canvas></div>
   </section>
 </div>
 <div id="resumo-sessao" title="Clique para fechar">
@@ -492,11 +571,12 @@
       <div class="item"><div class="v" id="rs-w">--</div><div class="k">Consumo médio</div></div>
       <div class="item"><div class="v" id="rs-custo">--</div><div class="k">Custo da sessão</div></div>
     </div>
+    <p id="rs-historico" style="display:none"></p>
     <p class="dica" id="rs-dica">Clique ou aperte uma tecla para fechar · fecha sozinho em 30s</p>
   </div>
 </div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.2.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.3.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -531,11 +611,20 @@
       <input type="password" id="cfg-senha" autocomplete="off" placeholder="gerada ao ligar"></label>
     <label>Modo jogo automático (FPS gigante)
       <input type="checkbox" id="cfg-modo-jogo"></label>
+    <label>Layout do modo jogo
+      <select id="cfg-mj-layout">
+        <option value="3cartoes">3 cartões: FPS + GPU + CPU (padrão)</option>
+        <option value="fps">FPS gigante (só FPS e frame time)</option>
+        <option value="fps-gpu">FPS + GPU (2 cartões)</option>
+        <option value="completo">Completo: FPS + GPU + CPU + Memória</option>
+      </select></label>
+    <label>Silenciar aviso da temperatura do disco E:
+      <input type="checkbox" id="cfg-silenciar-disco-e"></label>
     <label>Checar atualização ao abrir
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.2.0.</span>
+      <span id="update-status">Versão atual 1.3.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -568,7 +657,10 @@
       <input type="checkbox" id="cfg-iniciar" disabled></label>
     <label>Atalho oficial
       <input type="checkbox" id="cfg-atalho" disabled></label>
-    <p class="dica">Celular: só funciona na rede de casa, com senha. O QR leva só o
+    <p class="dica">Silenciar o disco E: esconde só o aviso conhecido
+      "temperatura do disco E: sem leitura sem admin" no rodapé (o
+      disco continua mostrando --°C). Outros avisos continuam aparecendo.
+      Celular: só funciona na rede de casa, com senha. O QR leva só o
       endereço, nunca a senha. Não abra a porta no roteador.
       Iniciar com o Windows e o atalho oficial já estão ativos (troca
       definitiva feita); as caixas acima só mostram o estado.</p>
@@ -625,6 +717,23 @@ let cpuMin = null, cpuMax = null;
 // Historico de 5 minutos: 300 amostras de 1s (grafico continua pequeno).
 const HIST_MAX = 300;
 const hist = {gpu: [], cpu: [], ram: [], ft: []};
+// Linha do tempo de eventos (1.3.0 item 6): marcas dos ultimos
+// 5 min (janela dos graficos); mais velho que isso expira.
+let eventos = [];
+const estadoEventos = {jogo: null, stutters: null, tempCritica: false, pingAlto: false};
+function registrarEventos(s) {
+  const agora = Date.now();
+  const f = s.fps || {};
+  const tipos = novosEventos(estadoEventos, {
+    jogo: f.game_name || null,
+    stutters: f.stutters_sessao,
+    gpuTemp: s.gpu ? s.gpu.temperature_c : null,
+    cpuTemp: s.cpu_temperature_c,
+    ping: s.ping_ms,
+  });
+  for (const tipo of tipos) eventos.push({t: agora, tipo: tipo});
+  eventos = eventos.filter(e => agora - e.t <= 300000);
+}
 function pushHist(key, v) {
   if (v == null) return;
   hist[key].push(v);
@@ -633,7 +742,8 @@ function pushHist(key, v) {
   // amostra, mas nao desenhar grafico invisivel (o modo jogo
   // desenha os dele em avaliarModoJogo).
   if (!document.body.classList.contains("modo-jogo")) {
-    drawSpark(key + "-spark", hist[key]);
+    drawSpark(key + "-spark", hist[key], undefined,
+              marcasEventos(eventos, Date.now(), hist[key].length));
   }
 }
 // Escala do mini-grafico: 0% embaixo, 100% em cima, usando quase
@@ -678,6 +788,147 @@ function barraMemoria(usadoBytes, totalBytes) {
   const fmt = v => v.toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
   return {pct: pct, label: fmt(usado) + " / " + fmt(total) + " GB · " + Math.round(pct) + "%"};
 }
+// ---- 1.3.0 lote B: historico, layouts, eventos, sensores ----
+// Limiares das marcas (item 6): temperatura critica e o mesmo
+// limite do cartao piscando/alerta (85 C); ping alto = acima de
+// 100 ms (documentado no LEIA-ME).
+const TEMP_CRITICA_C = 85;
+const PING_ALTO_MS = 100;
+const EVENTO_COR = {stutter: "#facc15", temp: "#f87171", ping: "#38bdf8"};
+const MJ_LAYOUTS = ["3cartoes", "fps", "fps-gpu", "completo"];
+function layoutValido(v) {
+  return MJ_LAYOUTS.includes(v) ? v : "3cartoes";
+}
+// Linha "hoje vs melhor sessao" do resumo (item 4). Primeira
+// sessao registrada nao compara com nada; resumo antigo sem os
+// campos do historico devolve "" (linha escondida, sem inventar).
+function textoComparacaoHistorico(r) {
+  if (!r || r.hist_primeira_sessao == null) return "";
+  const n = v => v == null ? "--" : Math.round(v).toLocaleString("pt-BR");
+  if (r.hist_primeira_sessao) return "Primeira sessão registrada deste jogo.";
+  let texto = "Hoje vs melhor sessão deste jogo: FPS médio " + n(r.fps_medio) +
+    " vs " + n(r.hist_melhor_fps_medio) + " · 1% low " + n(r.one_percent_low) +
+    " vs " + n(r.hist_melhor_one_percent_low);
+  if (r.hist_sessoes_anteriores != null) {
+    texto += " (" + r.hist_sessoes_anteriores +
+      (r.hist_sessoes_anteriores === 1 ? " sessão anterior" : " sessões anteriores") + ")";
+  }
+  if (r.fps_medio != null && r.hist_melhor_fps_medio != null &&
+      r.fps_medio > r.hist_melhor_fps_medio) {
+    texto += " · novo melhor FPS médio!";
+  }
+  return texto;
+}
+// Linha secundaria do modo jogo (item 7): clocks e ventoinhas.
+// Sem fonte = "--" na parte que falta, nunca numero inventado.
+function linhaSecundariaGpu(g) {
+  const ghz = v => (v / 1000).toLocaleString("pt-BR",
+    {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const clock = g && g.gfx_clock_mhz != null ? ghz(g.gfx_clock_mhz) + " GHz" : "clock --";
+  let fan = "ventoinha --";
+  if (g && g.fan_rpm != null) {
+    fan = "ventoinha " + Math.round(g.fan_rpm).toLocaleString("pt-BR") + " RPM" +
+      (g.fan_percent != null ? " (" + Math.round(g.fan_percent) + "%)" : "");
+  } else if (g && g.fan_percent != null) {
+    fan = "ventoinha " + Math.round(g.fan_percent) + "%";
+  }
+  return clock + " · " + fan;
+}
+function linhaSecundariaCpu(s) {
+  const ghz = v => (v / 1000).toLocaleString("pt-BR",
+    {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const clock = s && s.cpu_clock_mhz != null ? ghz(s.cpu_clock_mhz) + " GHz" : "clock --";
+  const fan = s && s.cpu_fan_rpm != null
+    ? "ventoinha " + Math.round(s.cpu_fan_rpm).toLocaleString("pt-BR") + " RPM"
+    : "ventoinha --";
+  return clock + " · " + fan;
+}
+// Indices dos frames que sao stutter (mesmo criterio do nucleo:
+// >2x a mediana dos ultimos 120 frames e >25 ms, historico >=30).
+function indicesStutter(frames) {
+  const out = [];
+  for (let i = 0; i < frames.length; i++) {
+    const hist = frames.slice(Math.max(0, i - 120), i);
+    if (hist.length < 30) continue;
+    const ord = hist.slice().sort((a, b) => a - b);
+    const meio = Math.floor(ord.length / 2);
+    const mediana = ord.length % 2 ? ord[meio] : (ord[meio - 1] + ord[meio]) / 2;
+    if (frames[i] > 25 && frames[i] > 2 * mediana) out.push(i);
+  }
+  return out;
+}
+// Eventos novos desta leitura (item 6), por borda: temperatura
+// critica e ping alto marcam ao entrar na zona (nao a cada
+// segundo); stutter marca quando o contador da sessao sobe.
+function novosEventos(estado, leitura) {
+  const tipos = [];
+  if (leitura.jogo !== estado.jogo) {
+    estado.jogo = leitura.jogo;
+    estado.stutters = leitura.stutters || 0;
+  } else if (leitura.stutters != null && estado.stutters != null &&
+             leitura.stutters > estado.stutters) {
+    tipos.push("stutter");
+    estado.stutters = leitura.stutters;
+  } else if (leitura.stutters != null) {
+    estado.stutters = leitura.stutters;
+  }
+  const tempCritica = (leitura.gpuTemp != null && leitura.gpuTemp >= TEMP_CRITICA_C) ||
+                      (leitura.cpuTemp != null && leitura.cpuTemp >= TEMP_CRITICA_C);
+  if (tempCritica && !estado.tempCritica) tipos.push("temp");
+  estado.tempCritica = tempCritica;
+  const pingAlto = leitura.ping != null && leitura.ping > PING_ALTO_MS;
+  if (pingAlto && !estado.pingAlto) tipos.push("ping");
+  estado.pingAlto = pingAlto;
+  return tipos;
+}
+// Marcas para os graficos de 5 min (amostras de 1s): posicao do
+// evento na janela atual; fora da janela, expira (nao aparece).
+function marcasEventos(eventos, agora, amostras) {
+  if (!amostras || amostras < 2) return [];
+  const out = [];
+  for (const e of eventos) {
+    const idx = (amostras - 1) - (agora - e.t) / 1000;
+    if (idx < 0 || idx > amostras - 1) continue;
+    out.push({frac: idx / (amostras - 1), tipo: e.tipo});
+  }
+  return out;
+}
+// Marcas para o grafico de frame time: stutter na posicao exata
+// do frame; temp/ping pela idade dentro da janela de frames
+// (soma dos tempos dos frames mostrados).
+function marcasFrameTime(eventos, agora, frames) {
+  if (!frames || frames.length < 2) return [];
+  const out = indicesStutter(frames).map(i =>
+    ({frac: i / (frames.length - 1), tipo: "stutter"}));
+  const janelaMs = frames.reduce((a, b) => a + b, 0);
+  if (janelaMs > 0) {
+    for (const e of eventos) {
+      if (e.tipo === "stutter") continue; // ja marcado pelo frame
+      const idade = agora - e.t;
+      if (idade < 0 || idade > janelaMs) continue;
+      out.push({frac: 1 - idade / janelaMs, tipo: e.tipo});
+    }
+  }
+  return out;
+}
+// Rodape (item 7): transforma a nota de temperatura de disco e,
+// se o Marcio silenciou o aviso conhecido do disco E:, tira so o
+// E: da lista. Outros avisos passam intactos.
+function filtrarNotas(notas, silenciarDiscoE) {
+  const out = [];
+  for (const nota of notas) {
+    if (nota.startsWith("disk temperature_c null em:")) {
+      let discos = Array.from(nota.matchAll(/([A-Z]):\\/g)).map(m => m[1] + ":");
+      if (silenciarDiscoE) discos = discos.filter(d => d !== "E:");
+      if (!discos.length) continue;
+      out.push("Temperatura do disco " + discos.join(", ") +
+               " sem leitura sem admin (igual ao painel atual)");
+    } else {
+      out.push(nota);
+    }
+  }
+  return out;
+}
 function frametimeMs(fps) {
   return fps != null && fps > 0 ? 1000 / fps : null;
 }
@@ -700,7 +951,7 @@ if (window.addEventListener) {
     for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
   });
 }
-function drawSpark(id, data, teto) {
+function drawSpark(id, data, teto, marcas) {
   const c = $(id); if (!c) return;
   const cache = sparkCache[id] || (sparkCache[id] = {w: 0, h: 0, cor: null});
   if (!cache.w) {
@@ -718,9 +969,12 @@ function drawSpark(id, data, teto) {
   // Curva nos mesmos pixels do desenho anterior (PC parado, valor
   // variando menos de 1px no grafico pequeno): nao redesenha.
   const ys = data.map(v => Math.round(sparkYEscala(v, hgt, teto || 100) * 2));
-  if (cache.ys && cache.ys.length === ys.length &&
+  // Marcas de eventos (item 6) entram na assinatura: marca nova
+  // redesenha mesmo com a curva nos mesmos pixels.
+  const marcasKey = (marcas || []).map(m => m.tipo + "@" + m.frac.toFixed(3)).join(",");
+  if (cache.ys && cache.ys.length === ys.length && cache.marcasKey === marcasKey &&
       cache.ys.every((y, i) => y === ys[i])) return;
-  cache.ys = ys;
+  cache.ys = ys; cache.marcasKey = marcasKey;
   const ctx = c.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, hgt);
@@ -738,6 +992,20 @@ function drawSpark(id, data, teto) {
   ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
   ctx.lineTo(w, hgt); ctx.lineTo(0, hgt); ctx.closePath();
   ctx.fillStyle = color + "22"; ctx.fill();
+  // Linha do tempo de eventos (1.3.0 item 6): risquinho vertical
+  // discreto na posicao do evento; expira com a janela do grafico
+  // (quem monta as marcas ja descarta o que saiu da janela).
+  const xUsados = {};
+  for (const m of (marcas || [])) {
+    let x = Math.min(w - 1, Math.max(1, m.frac * w));
+    const chave = Math.round(x);
+    xUsados[chave] = (xUsados[chave] || 0) + 1;
+    if (xUsados[chave] > 1) x = Math.min(w - 1, x + (xUsados[chave] - 1) * 3);
+    ctx.strokeStyle = EVENTO_COR[m.tipo] || "#facc15";
+    ctx.globalAlpha = 0.65; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, 1); ctx.lineTo(x, hgt - 1); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
 }
 
 const num = (v, dec = 0) => v == null ? "--" : v.toLocaleString("pt-BR", {minimumFractionDigits: dec, maximumFractionDigits: dec});
@@ -803,9 +1071,11 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            celular_porta: 8080, celular_senha: "", ping_host: "8.8.8.8",
            iniciar_com_windows: false, atalho_oficial: false,
            modo_jogo: true, atualizacao_automatica: true,
-           alerta_celular_ligado: false, alerta_topico: ""};
+           alerta_celular_ligado: false, alerta_topico: "",
+           modo_jogo_layout: "3cartoes", silenciar_aviso_temp_disco_e: false};
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
+  document.body.dataset.mjLayout = layoutValido(cfg.modo_jogo_layout);
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
 }
@@ -823,6 +1093,8 @@ function preencherCfg() {
   $("cfg-celular").checked = !!cfg.celular_ligado;
   $("cfg-senha").value = cfg.celular_senha || "";
   $("cfg-modo-jogo").checked = cfg.modo_jogo !== false;
+  $("cfg-mj-layout").value = layoutValido(cfg.modo_jogo_layout);
+  $("cfg-silenciar-disco-e").checked = !!cfg.silenciar_aviso_temp_disco_e;
   $("cfg-update-auto").checked = cfg.atualizacao_automatica !== false;
   $("cfg-alerta").checked = !!cfg.alerta_celular_ligado;
   $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
@@ -866,6 +1138,8 @@ async function salvarCfg() {
     celular_ligado: $("cfg-celular").checked,
     celular_senha: $("cfg-senha").value,
     modo_jogo: $("cfg-modo-jogo").checked,
+    modo_jogo_layout: layoutValido($("cfg-mj-layout").value),
+    silenciar_aviso_temp_disco_e: $("cfg-silenciar-disco-e").checked,
     atualizacao_automatica: $("cfg-update-auto").checked,
     alerta_celular_ligado: $("cfg-alerta").checked,
   });
@@ -1022,11 +1296,21 @@ function avaliarModoJogo(s) {
   $("mj-cpu-sub").textContent = "carga " + num(s.cpu_percent) + "% · " +
     (s.cpu_power_w != null ? num(s.cpu_power_w) + " W" : "-- W") +
     (s.power_total_w != null ? " · total " + num(s.power_total_w) + " W" : "");
+  // Clocks/ventoinhas (1.3.0 item 7) e cartao Memoria (layout
+  // completo, item 5): sem fonte, "--" honesto.
+  $("mj-gpu-sec").textContent = linhaSecundariaGpu(g);
+  $("mj-cpu-sec").textContent = linhaSecundariaCpu(s);
+  $("mj-mem-pct").textContent = num(s.ram_used_percent) + "%";
+  $("mj-mem-sub").textContent = "RAM " + num(s.ram_used_gib, 1) + " / " +
+    num(s.ram_total_gib, 1) + " GB";
+  const vramTxt = barraMemoria(g ? g.vram_used_bytes : null, g ? g.vram_total_bytes : null);
+  $("mj-mem-vram").textContent = "VRAM " + (vramTxt ? vramTxt.label : "--");
   // Barras VRAM/RAM (item 3): sem fonte, barra vazia com "--".
   const vram = barraMemoria(g ? g.vram_used_bytes : null, g ? g.vram_total_bytes : null);
   setBar("mj-vram-bar", vram ? vram.pct : null, vram ? vram.label : "--");
   const ram = barraMemoria(s.ram_used_bytes, s.ram_total_bytes);
   setBar("mj-ram-bar", ram ? ram.pct : null, ram ? ram.label : "--");
+  setBar("mj-mem-bar", ram ? ram.pct : null, ram ? ram.label : "--");
   // Frame time (item 1): com anel do RTSS, grafico e valor sao
   // frame a frame de verdade (ultimos frames); sem anel, media
   // de cada segundo, rotulada como media.
@@ -1049,9 +1333,19 @@ function avaliarModoJogo(s) {
     $("mj-ft-rotulo").title = "Frame time médio de cada segundo (1000 ÷ FPS do RTSS); sem o anel frame a frame nesta leitura";
   }
   $("mj-ft").textContent = jogando && ft != null ? num(ft, 1) : "--";
-  drawSpark("mj-ft-spark", hist.ft, frametimeTeto(hist.ft));
-  drawSpark("mj-gpu-spark", hist.gpu);
-  drawSpark("mj-cpu-spark", hist.cpu);
+  const agoraEv = Date.now();
+  drawSpark("mj-ft-spark", hist.ft, frametimeTeto(hist.ft),
+            marcasFrameTime(eventos, agoraEv, hist.ft));
+  drawSpark("mj-gpu-spark", hist.gpu, undefined,
+            marcasEventos(eventos, agoraEv, hist.gpu.length));
+  drawSpark("mj-cpu-spark", hist.cpu, undefined,
+            marcasEventos(eventos, agoraEv, hist.cpu.length));
+  // Cartao Memoria so existe no layout completo: nos outros nem
+  // tenta desenhar (grafico escondido nao gasta tick).
+  if (layoutValido(cfg.modo_jogo_layout) === "completo") {
+    drawSpark("mj-mem-spark", hist.ram, undefined,
+              marcasEventos(eventos, agoraEv, hist.ram.length));
+  }
 }
 
 // ---- Avisos de critico: cartao pisca + som opcional (1x por entrada,
@@ -1099,6 +1393,9 @@ function mostrarResumo(r) {
   $("rs-cpu").textContent = r.cpu_temp_max_c != null ? num(r.cpu_temp_max_c) + "°C" : "--";
   $("rs-w").textContent = r.potencia_media_w != null ? num(r.potencia_media_w) + " W" : "--";
   $("rs-custo").textContent = r.custo_rs != null ? "R$ " + num(r.custo_rs, 2) : "--";
+  const histTexto = textoComparacaoHistorico(r);
+  $("rs-historico").textContent = histTexto;
+  $("rs-historico").style.display = histTexto ? "block" : "none";
   $("resumo-sessao").classList.add("aberto");
   if (resumoTimer) clearTimeout(resumoTimer);
   resumoTimer = setTimeout(fecharResumo, RESUMO_TIMEOUT_MS);
@@ -1112,6 +1409,7 @@ function avaliarResumo(s, jogando) {
 $("resumo-sessao").addEventListener("click", fecharResumo);
 
 function render(s) {
+  registrarEventos(s);
   const g = s.gpu;
   $("gpu-name").textContent = g ? g.name.replace(/^AMD Radeon /, "AMD ") : "GPU";
   $("gpu-temp").textContent = g && g.temperature_c != null ? num(g.temperature_c) + "°C" : "--°C";
@@ -1220,10 +1518,11 @@ function render(s) {
   pushHist("gpu", g ? g.usage_percent : null);
   pushHist("cpu", s.cpu_percent);
   pushHist("ram", s.ram_used_percent);
-  const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
-    x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
+  const notes = filtrarNotas(
+    (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
+    !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.2.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.3.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
 }

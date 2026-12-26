@@ -95,9 +95,9 @@ ok(html.includes('setBar("mj-vram-bar"') && html.includes('setBar("mj-ram-bar"')
 ok(/\.mj-mem \{[^}]*align-self: stretch;/.test(html),
    "barra na largura do cartao, sem poluir o numero gigante");
 
-// Versao 1.2.0 na tela.
-ok(html.includes("Sensor Panel 1.2.0") && !html.includes("Sensor Panel 1.1.5"),
-   "versao 1.2.0 na tela");
+// Versao atual na tela (1.3.0 desde o lote B).
+ok(html.includes("Sensor Panel 1.3.0") && !html.includes("Sensor Panel 1.2.0"),
+   "versao 1.3.0 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes da sessao de jogo passaram");

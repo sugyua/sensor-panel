@@ -1,4 +1,4 @@
-Sensor Panel 1.2.0 — Rust
+Sensor Panel 1.3.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,33 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.3.0 — histórico, layouts, eventos e sensores
+  - Histórico por jogo: cada sessão fechada (60s ou mais) entra no
+    historico-jogos.json ao lado do exe, por nome do jogo como vem
+    do RTSS. No resumo ao fechar, uma linha compara hoje com a
+    melhor sessão anterior daquele jogo (FPS médio e 1% low); na
+    primeira vez, diz "primeira sessão registrada". Limite para o
+    arquivo não crescer sem fim: últimas 20 sessões por jogo e no
+    máximo 50 jogos (os mais recentes ficam).
+  - Layouts do modo jogo nas Configurações (ficam salvos): 3 cartões
+    (FPS + GPU + CPU, o padrão de sempre), FPS gigante (só FPS e
+    frame time), FPS + GPU (2 cartões) e completo (FPS + GPU + CPU
+    + Memória, com RAM/VRAM).
+  - Linha do tempo de eventos: risquinhos nos gráficos marcam
+    stutter (amarelo, na posição exata do frame no gráfico de frame
+    time), temperatura crítica a partir de 85 °C (vermelho, mesmo
+    limite do cartão piscando) e ping alto acima de 100 ms (azul).
+    A legenda fica embaixo dos gráficos; as marcas somem junto com
+    a janela do gráfico (5 minutos nos gráficos de carga).
+  - Clocks e ventoinhas no modo jogo: linha secundária nos cartões
+    GPU (clock + ventoinha, do driver AMD) e CPU (clock + ventoinha
+    do Afterburner/HWiNFO quando abertos; sem fonte, "--").
+  - Temperatura do disco: além do descritor de sempre, o painel
+    tenta o log de saúde NVMe sem admin. Disco que mesmo assim não
+    responde (caso do E:) continua "--°C"; nas Configurações dá
+    para silenciar só esse aviso conhecido no rodapé, sem esconder
+    outros avisos.
 
 NOVIDADES DA 1.2.0 — sessão de jogo
   - Frame time real frame a frame no modo jogo: o gráfico mostra
@@ -113,7 +140,9 @@ NOVIDADES DA 1.1.0
 CONFIGURAÇÕES (tecla C, salva em config.json ao lado do exe)
   Letras 90-150%, tema escuro/claro/daltônico, tarifa de energia,
   host do ping, avisos de crítico (cartão pisca a partir de 85 °C),
-  som do aviso, modo jogo, checagem de atualização e alerta no celular.
+  som do aviso, modo jogo e seu layout (3 cartões/FPS gigante/
+  FPS+GPU/completo), silenciar o aviso da temperatura do disco E:,
+  checagem de atualização e alerta no celular.
   Ver no celular: servidor só da rede de casa, desligado por padrão,
   com senha. O QR leva só o endereço, nunca a senha. Não abra a porta
   no roteador. Na primeira vez o Firewall do Windows pede permissão:
@@ -122,7 +151,8 @@ CONFIGURAÇÕES (tecla C, salva em config.json ao lado do exe)
 ARQUIVOS AO LADO DO EXE
   config.json (configurações), recordes-rust.json (recordes),
   consumo.json (conta de luz por dia), ultima-sessao.json (resumo
-  da última sessão de jogo), window-state.json (monitor/posição)
+  da última sessão de jogo), historico-jogos.json (sessões por
+  jogo, últimas 20 por jogo), window-state.json (monitor/posição)
   e atualizacao\ (preparo e backup da atualização).
   Apagar config.json volta aos padrões; os outros são recriados.
 
@@ -137,4 +167,5 @@ CÓDIGO E TESTES
   Testes: cargo test, cargo test --features ui --bin sensor-panel-ui
   e node tests/graficos.test.js, tests/performance.test.js,
   tests/botao-atualizacao.test.js, tests/modo-jogo.test.js,
-  tests/checagem-horaria.test.js e tests/sessao-jogo.test.js
+  tests/checagem-horaria.test.js, tests/sessao-jogo.test.js e
+  tests/lote-b.test.js

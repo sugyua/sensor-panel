@@ -6,7 +6,10 @@
 //! - Temperatura/modelo de disco: IOCTL_STORAGE_QUERY_PROPERTY
 //! Fora do Windows, tudo devolve None/erro (o JSON sai com null honesto).
 
-use crate::{parse_rtss, parse_temperature_descriptor, RtssApp, SharedReading};
+use crate::{
+    parse_nvme_health_temperature_c, parse_rtss, parse_temperature_descriptor, RtssApp,
+    SharedReading,
+};
 
 pub fn debug(msg: &str) {
     if std::env::var_os("SENSOR_CORE_DEBUG").is_some() {
@@ -586,17 +589,63 @@ mod imp {
     }
 
     /// Temperatura do disco fisico (StorageDeviceTemperatureProperty=52).
+    /// Se o descritor nao responde (caso do disco E:), tenta o log
+    /// de saude NVMe pela propriedade de protocolo (1.3.0 item 7),
+    /// ainda sem admin (acesso 0). Disco SATA sem descritor continua
+    /// sem leitura: ai a tela mostra "--" e o aviso pode ser
+    /// silenciado nas Configuracoes.
     pub fn disk_temperature_c(n: u32) -> Result<f64, String> {
-        let data = match query_property(n, 52) {
-            Ok(d) => d,
+        let descritor = match query_property(n, 52) {
+            Ok(d) => parse_temperature_descriptor(&d),
             Err(e52) => {
                 debug(&format!("PhysicalDrive{n} propriedade 52: {e52}; tentando 51"));
-                query_property(n, 51).map_err(|e51| format!("52: {e52}; 51: {e51}"))?
+                match query_property(n, 51) {
+                    Ok(d) => parse_temperature_descriptor(&d),
+                    Err(e51) => {
+                        debug(&format!("PhysicalDrive{n} propriedade 51: {e51}"));
+                        None
+                    }
+                }
             }
         };
-        debug(&format!("PhysicalDrive{n} temp descriptor {} bytes: {:?}", data.len(), &data[..data.len().min(42)]));
-        parse_temperature_descriptor(&data)
-            .ok_or_else(|| "descritor sem temperatura valida".to_string())
+        if let Some(t) = descritor {
+            return Ok(t);
+        }
+        nvme_health_temperature_c(n)
+            .ok_or_else(|| "descritor e log NVMe sem temperatura valida".to_string())
+    }
+
+    /// Log de saude NVMe (SMART/Health, pagina 0x02) via
+    /// StorageDeviceProtocolSpecificProperty=50, sem admin.
+    /// Layout: STORAGE_PROPERTY_QUERY (PropertyId, QueryType) +
+    /// STORAGE_PROTOCOL_SPECIFIC_DATA (10 u32) em AdditionalParameters;
+    /// ProtocolDataOffset e relativo ao inicio dessa estrutura.
+    fn nvme_health_temperature_c(n: u32) -> Option<f64> {
+        let h = open_device(&format!("\\\\.\\PhysicalDrive{n}"))?;
+        // Cabecalho 8 + estrutura de protocolo 40 + log 512.
+        let mut input = vec![0u8; 8 + 40 + 512];
+        let put = |buf: &mut [u8], off: usize, v: u32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        };
+        put(&mut input, 0, 50); // StorageDeviceProtocolSpecificProperty
+        put(&mut input, 4, 0); // PropertyStandardQuery
+        put(&mut input, 8, 3); // ProtocolTypeNvme
+        put(&mut input, 12, 2); // NVMeDataTypeLogPage
+        put(&mut input, 16, 0x02); // pagina SMART/Health Information
+        put(&mut input, 20, 0); // subvalor
+        put(&mut input, 24, 40); // ProtocolDataOffset (apos a estrutura)
+        put(&mut input, 28, 512); // ProtocolDataLength
+        let r = ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, &input, 8 + 40 + 512);
+        unsafe { CloseHandle(h) };
+        let data = r
+            .map_err(|e| debug(&format!("PhysicalDrive{n} log NVMe erro {e}")))
+            .ok()?;
+        // Saida: mesmo cabecalho; o log comeca em 8 + ProtocolDataOffset.
+        let offset = 8 + read_u32(&data, 8 + 16) as usize;
+        let log = data.get(offset..offset + 512).or_else(|| data.get(48..))?;
+        let t = parse_nvme_health_temperature_c(log);
+        debug(&format!("PhysicalDrive{n} log NVMe: temperatura {t:?}"));
+        t
     }
 
     /// Modelo do disco fisico (StorageDeviceProperty=0).

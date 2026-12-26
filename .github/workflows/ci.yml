@@ -35,3 +35,6 @@ jobs:
 
       - name: Testes da sessao de jogo
         run: node tests/sessao-jogo.test.js
+
+      - name: Testes do lote B
+        run: node tests/lote-b.test.js

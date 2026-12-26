@@ -16,6 +16,24 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.3.0 — histórico, layouts, eventos e sensores
+
+- **Histórico por jogo** — sessões fechadas entram em
+  `historico-jogos.json` (nome como vem do RTSS; últimas 20 sessões
+  por jogo, no máximo 50 jogos). O resumo ao fechar compara hoje
+  com a melhor sessão anterior do mesmo jogo (FPS médio e 1% low);
+  primeira vez diz "primeira sessão registrada".
+- **Layouts do modo jogo** nas Configurações, salvos: 3 cartões
+  (padrão), FPS gigante, FPS + GPU e completo (FPS/GPU/CPU/Memória).
+- **Linha do tempo de eventos** — marcas nos gráficos de stutter
+  (amarelo), temperatura crítica ≥ 85 °C (vermelho) e ping alto
+  > 100 ms (azul), com legenda; expiram com a janela do gráfico.
+- **Clocks e ventoinhas** como linha secundária no modo jogo (GPU
+  pelo driver AMD; CPU pelo Afterburner/HWiNFO; sem fonte, `--`).
+- **Temperatura do disco** também tenta o log de saúde NVMe sem
+  admin; o aviso conhecido do disco E: pode ser silenciado nas
+  Configurações (só ele).
+
 ## Novidades da 1.2.0 — sessão de jogo
 
 - **Frame time real frame a frame** — no modo jogo, o gráfico mostra

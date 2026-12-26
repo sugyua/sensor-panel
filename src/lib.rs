@@ -90,6 +90,12 @@ pub struct Snapshot {
     pub cpu_cores: usize,
     pub cpu_temperature_c: Option<f64>,
     pub cpu_power_w: Option<f64>,
+    /// Clock da CPU (MHz) via Afterburner/HWiNFO; sem fonte, None
+    /// (1.3.0 item 7). Nao usa o clock base do sistema: seria um
+    /// numero parado se passando por leitura atual.
+    pub cpu_clock_mhz: Option<f64>,
+    /// Ventoinha da CPU (RPM) via Afterburner/HWiNFO; sem fonte, None.
+    pub cpu_fan_rpm: Option<f64>,
     pub cpu_sensor_source: Option<String>,
     pub ram_total_bytes: u64,
     pub ram_used_bytes: u64,
@@ -172,7 +178,9 @@ fn opt_str(v: &Option<String>) -> String {
 /// Serializa o snapshot em JSON de uma linha (schema 3, sem serde).
 /// Campos dos schemas 1 e 2 mantidos com os mesmos nomes; a fase 3
 /// acrescenta power_total_w, ping_ms e fps{...}; a 1.2.0 acrescenta
-/// campos no fps{...} e ultima_sessao (aditivo, schema continua 3).
+/// campos no fps{...} e ultima_sessao; a 1.3.0 acrescenta
+/// cpu_clock_mhz/cpu_fan_rpm e a comparacao do historico dentro de
+/// ultima_sessao (tudo aditivo, schema continua 3).
 pub fn snapshot_to_json(s: &Snapshot) -> String {
     let disks: Vec<String> = s
         .disks
@@ -254,12 +262,14 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"disks\":[{}],\"notes\":[{}]}}",
         json_escape(&s.cpu_name),
         s.cpu_percent.clamp(0.0, 100.0),
         s.cpu_cores,
         opt_f64(s.cpu_temperature_c, 1),
         opt_f64(s.cpu_power_w, 1),
+        opt_f64(s.cpu_clock_mhz, 0),
+        opt_f64(s.cpu_fan_rpm, 0),
         opt_str(&s.cpu_sensor_source),
         s.ram_total_bytes,
         s.ram_used_bytes,
@@ -352,6 +362,43 @@ pub fn find_hwinfo<'a>(
 pub fn plausible_temp(v: f64) -> Option<f64> {
     if (1.0..=130.0).contains(&v) {
         Some(v)
+    } else {
+        None
+    }
+}
+
+/// Clock plausivel de CPU/GPU (100..=10000 MHz).
+pub fn plausible_clock_mhz(v: f64) -> Option<f64> {
+    if (100.0..=10000.0).contains(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Ventoinha plausivel (1..=10000 RPM). Zero nao entra: sensor
+/// ausente costuma reportar 0, e 0 RPM inventado e pior que "--".
+pub fn plausible_fan_rpm(v: f64) -> Option<f64> {
+    if (1.0..=10000.0).contains(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Temperatura do log de saude NVMe (SMART/Health Information,
+/// pagina 0x02): bytes 1-2 = temperatura composta em Kelvin
+/// (little-endian). Tentativa sem admin para disco que nao responde
+/// ao descritor de temperatura (1.3.0 item 7); fora da faixa
+/// plausivel = None, nunca numero inventado.
+pub fn parse_nvme_health_temperature_c(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 3 {
+        return None;
+    }
+    let kelvin = u16::from_le_bytes([bytes[1], bytes[2]]) as f64;
+    let celsius = kelvin - 273.15;
+    if (1.0..=100.0).contains(&celsius) {
+        Some(celsius.round())
     } else {
         None
     }
@@ -651,6 +698,14 @@ pub struct Config {
     pub alerta_celular_ligado: bool,
     /// Topico ntfy gerado no PC dele; segredo local, nunca no repo.
     pub alerta_topico: String,
+    /// 1.3.0 item 5: layout do modo jogo: "3cartoes" (padrao, o de
+    /// sempre), "fps" (so FPS/frame time gigante), "fps-gpu"
+    /// (2 cartoes) ou "completo" (FPS/GPU/CPU/Memoria).
+    pub modo_jogo_layout: String,
+    /// 1.3.0 item 7: silencia SO o aviso conhecido "temperatura do
+    /// disco E: sem leitura sem admin" no rodape. Outros avisos
+    /// continuam aparecendo.
+    pub silenciar_aviso_temp_disco_e: bool,
 }
 
 impl Default for Config {
@@ -671,6 +726,8 @@ impl Default for Config {
             atualizacao_automatica: true,
             alerta_celular_ligado: false,
             alerta_topico: String::new(),
+            modo_jogo_layout: "3cartoes".into(),
+            silenciar_aviso_temp_disco_e: false,
         }
     }
 }
@@ -754,12 +811,17 @@ pub fn parse_config(text: &str) -> Config {
         alerta_topico: cfg_str(text, "alerta_topico")
             .filter(|t| t.len() <= 128 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
             .unwrap_or_default(),
+        modo_jogo_layout: cfg_str(text, "modo_jogo_layout")
+            .filter(|v| ["3cartoes", "fps", "fps-gpu", "completo"].contains(&v.as_str()))
+            .unwrap_or_else(|| d.modo_jogo_layout.clone()),
+        silenciar_aviso_temp_disco_e: cfg_bool(text, "silenciar_aviso_temp_disco_e")
+            .unwrap_or(false),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\"\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -775,6 +837,8 @@ pub fn format_config(c: &Config) -> String {
         c.atualizacao_automatica,
         c.alerta_celular_ligado,
         json_escape(&c.alerta_topico),
+        json_escape(&c.modo_jogo_layout),
+        c.silenciar_aviso_temp_disco_e,
     )
 }
 
@@ -936,6 +1000,21 @@ mod tests {
         assert_eq!(plausible_temp(999.0), None);
         assert_eq!(plausible_power(180.0), Some(180.0));
         assert_eq!(plausible_power(-5.0), None);
+        assert_eq!(plausible_clock_mhz(4650.0), Some(4650.0));
+        assert_eq!(plausible_clock_mhz(0.0), None);
+        assert_eq!(plausible_fan_rpm(1450.0), Some(1450.0));
+        assert_eq!(plausible_fan_rpm(0.0), None);
+    }
+
+    #[test]
+    fn nvme_health_temperatura() {
+        // 44 C = 317,15 K -> 317 nos bytes 1-2 (little-endian).
+        let mut b = vec![0u8; 512];
+        b[1] = 317u16.to_le_bytes()[0];
+        b[2] = 317u16.to_le_bytes()[1];
+        assert_eq!(parse_nvme_health_temperature_c(&b), Some(44.0));
+        assert_eq!(parse_nvme_health_temperature_c(&[0u8; 512]), None);
+        assert_eq!(parse_nvme_health_temperature_c(&[]), None);
     }
 
     #[test]
@@ -946,6 +1025,8 @@ mod tests {
             cpu_cores: 12,
             cpu_temperature_c: None,
             cpu_power_w: Some(45.26),
+            cpu_clock_mhz: Some(4650.0),
+            cpu_fan_rpm: None,
             cpu_sensor_source: Some("msi-afterburner".into()),
             ram_total_bytes: 34_359_738_368,
             ram_used_bytes: 17_179_869_184,
@@ -992,6 +1073,8 @@ mod tests {
         assert!(j.contains("\"game_name\":\"jogo.exe\""), "{j}");
         assert!(j.contains("\"cpu_temperature_c\":null"), "{j}");
         assert!(j.contains("\"cpu_power_w\":45.3"), "{j}");
+        assert!(j.contains("\"cpu_clock_mhz\":4650"), "{j}");
+        assert!(j.contains("\"cpu_fan_rpm\":null"), "{j}");
         assert!(j.contains("\"usage_percent\":37.0"), "{j}");
         assert!(j.contains("\"vram_used_bytes\":null"), "{j}");
         assert!(j.contains("\"temperature_c\":44.0"), "{j}");
@@ -1131,6 +1214,8 @@ mod tests {
             atualizacao_automatica: false,
             alerta_celular_ligado: true,
             alerta_topico: "sensor-panel-abc123".into(),
+            modo_jogo_layout: "completo".into(),
+            silenciar_aviso_temp_disco_e: true,
         };
         assert_eq!(parse_config(&format_config(&c)), c);
         // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).
@@ -1138,10 +1223,12 @@ mod tests {
         assert_eq!(d, Config::default());
         assert!(!d.celular_ligado && d.tarifa_kwh == 1.2298);
         // Valores fora da faixa sao limitados, nao quebram.
-        let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"roxo\", \"celular_porta\": 80}");
+        let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"roxo\", \"celular_porta\": 80, \"modo_jogo_layout\": \"banana\"}");
         assert_eq!(e.tamanho_letras_percent, 150);
         assert_eq!(e.tema, "escuro");
         assert_eq!(e.celular_porta, 8080);
+        assert_eq!(e.modo_jogo_layout, "3cartoes");
+        assert!(!e.silenciar_aviso_temp_disco_e);
     }
 
     #[test]
@@ -1153,6 +1240,8 @@ mod tests {
             cpu_cores: 12,
             cpu_temperature_c: Some(60.0),
             cpu_power_w: None,
+            cpu_clock_mhz: None,
+            cpu_fan_rpm: None,
             cpu_sensor_source: None,
             ram_total_bytes: 1,
             ram_used_bytes: 0,
