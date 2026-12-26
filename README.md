@@ -16,6 +16,11 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.5.6 — animação ainda mais leve
+
+- Frame time a ~20 desenhos/s, secundários a ~5/s, barras com
+  transição curta (custo de compositing medido no PC).
+
 ## Novidades da 1.5.5 — animação mais leve
 
 - Frame time a ~30 desenhos/s, secundários a ~10/s (a 60 fps o

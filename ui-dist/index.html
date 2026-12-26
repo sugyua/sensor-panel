@@ -478,7 +478,7 @@
   @keyframes painel-fade { from { opacity: 0; } to { opacity: 1; } }
   main, body.modo-jogo #modo-jogo { animation: painel-fade .25s ease; }
   #resumo-sessao.aberto, #descanso.aberto { animation: painel-fade .25s ease; }
-  body:not(.sem-animacao) .bar > i { transition: width .95s linear, background .3s; }
+  body:not(.sem-animacao) .bar > i { transition: width .3s linear, background .3s; }
   body.sem-animacao *, body.sem-animacao *::before, body.sem-animacao *::after {
     animation-duration: .01ms !important; transition-duration: .01ms !important;
   }
@@ -635,7 +635,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.5.5 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.5.6 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -728,7 +728,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.5.5.</span>
+      <span id="update-status">Versão atual 1.5.6.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1313,8 +1313,8 @@ function drawSpark(id, data, teto, marcas, opcoes) {
 // ---- Motor de animacao (1.5.0) ----
 // requestAnimationFrame so com janela visivel e algo animando;
 // pausa total na bandeja (document.hidden), no descanso e no
-// escurecido forte. Teto de ~30 desenhos/s no grafico de frame
-// time e ~10/s nos secundarios (custo medido, ver 1.5.5). Textos continuam no tick de 1s
+// escurecido forte. Teto de ~20 desenhos/s no grafico de frame
+// time e ~5/s nos secundarios (custo medido, ver 1.5.5/1.5.6). Textos continuam no tick de 1s
 // (performance 1.1.2 intacta: DOM so escreve o que mudou).
 const agoraMs = () => (typeof performance !== "undefined" && performance.now)
   ? performance.now() : Date.now();
@@ -1508,11 +1508,11 @@ function desenharCargas(agora) {
 function animLoop(agora, viaRaf) {
   if (viaRaf) anim.raf = 0;
   if (!animacaoAtiva()) { atualizarMotorAnimacao(); return; }
-  // Teto de ~30 desenhos/s (1.5.5: a 60fps o painel custou
-  // 56% de um nucleo no PC do Marcio, contra 14,6% antes das
-  // animacoes; a 30fps a rolagem continua suave e o custo cai
-  // pela metade). Secundarios a ~10fps.
-  if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 33) {
+  // Teto de ~20 desenhos/s (medido no PC do Marcio: 60fps =
+  // 56% de um nucleo, 30fps = 49%, antes das animacoes 14,6%;
+  // o custo e compositing do WebView com a GPU saturada pelo
+  // jogo, nao a conta do grafico). Secundarios a ~5fps.
+  if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 50) {
     pedirRaf();
     return;
   }
@@ -1529,7 +1529,7 @@ function animLoop(agora, viaRaf) {
   // rodape e segue tentando no proximo quadro.
   try {
     if (document.body.classList.contains("modo-jogo")) desenharFrameTime(agora);
-    if (agora - anim.ultimoSecundario >= 100) {
+    if (agora - anim.ultimoSecundario >= 200) {
       anim.ultimoSecundario = agora;
       desenharCargas(agora);
     }
@@ -2238,7 +2238,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.5.5 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.5.6 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);
