@@ -6,6 +6,7 @@
 //!   config.json        letras, tema, tarifa, avisos, celular...
 //!   recordes-rust.json maximos persistentes
 //!   consumo.json       conta de luz acumulada por dia (1.1.0)
+//!   ultima-sessao.json resumo da ultima sessao de jogo (1.2.0)
 //!   atualizacao/       preparo/backup da atualizacao (1.1.0)
 //! Servidor do celular: desligado por padrao, so rede local, com
 //! senha; o QR leva so a URL.
@@ -716,6 +717,19 @@ fn main() {
         std::thread::spawn(move || {
             let mut collector = Collector::new();
             collector.set_ping_host(&ping_host_inicial);
+            // Resumo da ultima sessao de jogo (1.2.0 item 2):
+            // restaura o guardado e grava quando uma sessao nova
+            // fecha (fim_unix muda).
+            let sessao_path = exe_dir().join("ultima-sessao.json");
+            collector.set_ultima_sessao(
+                std::fs::read_to_string(&sessao_path)
+                    .ok()
+                    .and_then(|t| sensor_core::sessao::ResumoSessao::parse(&t)),
+            );
+            let mut sessao_guardada_unix: u64 = collector
+                .ultima_sessao()
+                .map(|r| r.fim_unix)
+                .unwrap_or(0);
             collector.prime();
             let records_path = exe_dir().join("recordes-rust.json");
             let mut records = std::fs::read_to_string(&records_path)
@@ -781,7 +795,17 @@ fn main() {
                 match rx.recv_timeout(std::time::Duration::from_secs(1)) {
                     Ok(Pedido::PingHost(host)) => collector.set_ping_host(&host),
                     Ok(Pedido::Snapshot(resposta)) => {
+                        collector.set_tarifa_kwh(config_coletor.lock().unwrap().tarifa_kwh);
                         let snapshot = collector.snapshot();
+                        if let Some(r) = collector.ultima_sessao() {
+                            if r.fim_unix != sessao_guardada_unix {
+                                sessao_guardada_unix = r.fim_unix;
+                                let _ = std::fs::write(
+                                    &sessao_path,
+                                    format!("{}\n", r.to_json()),
+                                );
+                            }
+                        }
                         let json = processar(
                             &snapshot,
                             &mut records,
@@ -796,7 +820,17 @@ fn main() {
                         // alertas continuam com a janela oculta.
                         if ultimo_tick.elapsed() >= std::time::Duration::from_secs(5) {
                             ultimo_tick = std::time::Instant::now();
+                            collector.set_tarifa_kwh(config_coletor.lock().unwrap().tarifa_kwh);
                             let snapshot = collector.snapshot();
+                            if let Some(r) = collector.ultima_sessao() {
+                                if r.fim_unix != sessao_guardada_unix {
+                                    sessao_guardada_unix = r.fim_unix;
+                                    let _ = std::fs::write(
+                                        &sessao_path,
+                                        format!("{}\n", r.to_json()),
+                                    );
+                                }
+                            }
                             let _ = processar(
                                 &snapshot,
                                 &mut records,

@@ -23,6 +23,7 @@ jobs:
           node tests/botao-atualizacao.test.js
           node tests/modo-jogo.test.js
           node tests/checagem-horaria.test.js
+          node tests/sessao-jogo.test.js
 
       - name: Compilar
         run: |

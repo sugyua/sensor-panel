@@ -1,4 +1,4 @@
-Sensor Panel 1.1.5 — Rust
+Sensor Panel 1.2.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -22,9 +22,32 @@ O QUE MOSTRA
   GPU mostra os dois números rotulados (driver AMD e Afterburner), que
   medem de formas diferentes. Temperatura/potência da CPU vêm do
   Afterburner ou do HWiNFO quando abertos; sem eles, "--".
-  FPS com média e 1% low via RTSS, consumo CPU+GPU em W e custo em
+  FPS com média, 1% low e 0,1% low via RTSS (frame a frame de
+  verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.2.0 — sessão de jogo
+  - Frame time real frame a frame no modo jogo: o gráfico mostra
+    os últimos frames de verdade e o valor é o tempo do último
+    frame, lidos do anel de frame times do RTSS (sem admin e sem
+    programa novo). Junto: 0,1% low (piores 0,1% frames da sessão;
+    aparece depois de 1000 frames) e contador de stutters da
+    sessão. Stutter = frame com tempo maior que 2x a mediana dos
+    últimos 120 frames E maior que 25 ms. Se o anel não estiver
+    disponível numa leitura, o painel volta para o frame time
+    médio de cada segundo e rotula "frame time médio/s" — média
+    nunca é chamada de frame time real. 1% low agora também é dos
+    piores 1% frames (antes era das amostras de 1s).
+  - Resumo da sessão ao fechar o jogo: tempo de jogo, FPS médio,
+    1% low, 0,1% low, temperatura máxima de GPU/CPU, consumo médio
+    (W, soma CPU+GPU) e custo em R$ da sessão com a tarifa das
+    Configurações. A tela fecha com clique ou tecla e sozinha em
+    30 segundos. Sessão com menos de 60 segundos não mostra resumo
+    (abertura acidental). A última sessão fica guardada em
+    ultima-sessao.json ao lado do exe.
+  - VRAM e RAM no modo jogo: barrinhas com % e GB nos cartões da
+    GPU (VRAM) e da CPU (RAM). Sem fonte, barra vazia com "--".
 
 NOVIDADES DA 1.1.5
   - Checagem de atualização de hora em hora (antes: ao abrir e
@@ -98,8 +121,9 @@ CONFIGURAÇÕES (tecla C, salva em config.json ao lado do exe)
 
 ARQUIVOS AO LADO DO EXE
   config.json (configurações), recordes-rust.json (recordes),
-  consumo.json (conta de luz por dia), window-state.json (monitor/
-  posição) e atualizacao\ (preparo e backup da atualização).
+  consumo.json (conta de luz por dia), ultima-sessao.json (resumo
+  da última sessão de jogo), window-state.json (monitor/posição)
+  e atualizacao\ (preparo e backup da atualização).
   Apagar config.json volta aos padrões; os outros são recriados.
 
 NÚCLEO (terminal)
@@ -111,5 +135,6 @@ CÓDIGO E TESTES
   https://github.com/sugyua/sensor-panel (MIT)
   Compilar: cargo build --release --features ui --bin sensor-panel-ui
   Testes: cargo test, cargo test --features ui --bin sensor-panel-ui
-  e node tests/graficos.test.js, tests/performance.test.js e
-  tests/botao-atualizacao.test.js
+  e node tests/graficos.test.js, tests/performance.test.js,
+  tests/botao-atualizacao.test.js, tests/modo-jogo.test.js,
+  tests/checagem-horaria.test.js e tests/sessao-jogo.test.js

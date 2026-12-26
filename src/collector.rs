@@ -3,12 +3,13 @@
 //! sem duplicar leitura de sensor.
 
 use crate::win;
+use crate::sessao::{ResumoSessao, SessaoAtual};
 use crate::{
-    find_exact, find_hwinfo, fps_stats, frametime_ms, pick_network_interface, plausible_power, plausible_temp,
+    find_exact, find_hwinfo, frametime_ms, pick_network_interface, plausible_power, plausible_temp,
     pmlog, pmlog_value, power_total, rate_per_sec, DiskInfo, FpsInfo, GpuInfo, NetCandidate,
-    NetworkInfo, SharedReading, Snapshot,
+    NetworkInfo, SharedReading, Snapshot, RTSS_ANEL_TAMANHO,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, System};
 
@@ -33,10 +34,18 @@ pub struct Collector {
     disk_number_cache: HashMap<String, Option<u32>>,
     ping_host: String,
     ping_cache: Option<(Instant, Option<u32>)>,
-    /// Sessao de FPS do jogo atual: amostras de 1s para media/1% low.
-    fps_game: Option<String>,
-    fps_samples: VecDeque<f64>,
-    fps_last_seen: Option<Instant>,
+    /// Sessao de jogo atual (1.2.0): frame a frame do anel do RTSS,
+    /// stutters, temperaturas maximas, potencia media e o resumo
+    /// ao fechar. None = sem jogo capturado agora.
+    sessao: Option<SessaoAtual>,
+    sessao_inicio: Option<Instant>,
+    /// Posicao do anel na leitura anterior (frames novos desde la).
+    anel_pos_anterior: Option<usize>,
+    /// Leituras seguidas sem jogo fresco (fim de sessao com 5).
+    sem_jogo_seguidos: u32,
+    ultima_sessao: Option<ResumoSessao>,
+    /// Tarifa da config para o custo da sessao (R$/kWh).
+    tarifa_kwh: f64,
 }
 
 impl Collector {
@@ -60,9 +69,12 @@ impl Collector {
             disk_number_cache: HashMap::new(),
             ping_host: "8.8.8.8".into(),
             ping_cache: None,
-            fps_game: None,
-            fps_samples: VecDeque::new(),
-            fps_last_seen: None,
+            sessao: None,
+            sessao_inicio: None,
+            anel_pos_anterior: None,
+            sem_jogo_seguidos: 0,
+            ultima_sessao: None,
+            tarifa_kwh: crate::Config::default().tarifa_kwh,
         }
     }
 
@@ -91,15 +103,68 @@ impl Collector {
         best
     }
 
-    /// FPS via RTSS: escolhe o app capturado de maior FPS (igual ao
-    /// painel atual), acumula amostras da sessao do jogo para media
-    /// e 1% low, e zera a sessao ao trocar de jogo ou ficar 10s sem FPS.
-    fn fps(&mut self, notes: &mut Vec<String>) -> FpsInfo {
+    pub fn set_tarifa_kwh(&mut self, tarifa: f64) {
+        if tarifa > 0.0 && tarifa < 100.0 {
+            self.tarifa_kwh = tarifa;
+        }
+    }
+
+    pub fn ultima_sessao(&self) -> Option<&ResumoSessao> {
+        self.ultima_sessao.as_ref()
+    }
+
+    /// Restaura a ultima sessao guardada em arquivo (nova=false:
+    /// nao reabre a tela de resumo ao reiniciar o painel).
+    pub fn set_ultima_sessao(&mut self, resumo: Option<ResumoSessao>) {
+        self.ultima_sessao = resumo.map(|mut r| {
+            r.nova = false;
+            r
+        });
+    }
+
+    fn agora_unix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Fecha a sessao atual (se houver) e guarda o resumo quando
+    /// ela durou o minimo; sessao curta some sem tela.
+    fn encerrar_sessao(&mut self) {
+        if let (Some(sessao), Some(inicio)) = (self.sessao.take(), self.sessao_inicio.take()) {
+            let duracao = inicio.elapsed().as_secs_f64();
+            if let Some(resumo) = sessao.finalizar(duracao, Self::agora_unix(), self.tarifa_kwh) {
+                self.ultima_sessao = Some(resumo);
+            }
+        }
+        self.anel_pos_anterior = None;
+    }
+
+    /// FPS via RTSS (1.2.0): escolhe o app capturado fresco de
+    /// maior FPS, alimenta a sessao com os frames novos do anel
+    /// (frame a frame real) e fecha a sessao apos 5 leituras sem
+    /// jogo. Entrada velha do RTSS (app parou de apresentar, ex.:
+    /// launcher aberto) nao conta como jogo: dwTime1 precisa estar
+    /// a menos de 3s do tick do Windows.
+    fn fps(
+        &mut self,
+        notes: &mut Vec<String>,
+        gpu_temp_c: Option<f64>,
+        cpu_temp_c: Option<f64>,
+        potencia_total_w: Option<f64>,
+    ) -> FpsInfo {
         let apps = win::read_rtss();
         let rtss_running = apps.is_some();
+        let tick = win::tick_ms();
+        let fresco = |time1_ms: u32| match tick {
+            Some(t) => time1_ms != 0 && t.wrapping_sub(time1_ms) <= 3000,
+            None => true,
+        };
         let best = apps
             .unwrap_or_default()
             .into_iter()
+            .filter(|a| fresco(a.time1_ms))
             .max_by(|a, b| a.fps.partial_cmp(&b.fps).unwrap_or(std::cmp::Ordering::Equal));
         match best {
             Some(mut app) => {
@@ -110,35 +175,84 @@ impl Collector {
                     .next()
                     .unwrap_or(&app.name)
                     .to_string();
-                if self.fps_game.as_deref() != Some(app.name.as_str()) {
-                    self.fps_game = Some(app.name.clone());
-                    self.fps_samples.clear();
+                self.sem_jogo_seguidos = 0;
+                let trocou = self
+                    .sessao
+                    .as_ref()
+                    .map(|s| s.jogo != app.name)
+                    .unwrap_or(false);
+                if trocou {
+                    self.encerrar_sessao();
                 }
-                self.fps_samples.push_back(app.fps);
-                if self.fps_samples.len() > 3600 {
-                    // VecDeque: tirar da frente e O(1); o remove(0)
-                    // do Vec deslocava ate 3600 amostras por segundo.
-                    self.fps_samples.pop_front();
+                if self.sessao.is_none() {
+                    self.sessao = Some(SessaoAtual::nova(app.name.clone(), Self::agora_unix()));
+                    self.sessao_inicio = Some(Instant::now());
+                    self.anel_pos_anterior = None;
                 }
-                self.fps_last_seen = Some(Instant::now());
-                let (average, low) = fps_stats(self.fps_samples.make_contiguous());
+                // Frames novos do anel desde a leitura anterior. Na
+                // primeira leitura da sessao, aproveita o anel
+                // inteiro (ultimos ~1024 frames reais do jogo).
+                let mut ultimo_frame_ms: Option<f64> = None;
+                if let Some(anel) = &app.anel {
+                    let delta = match self.anel_pos_anterior {
+                        Some(anterior) => {
+                            (anel.pos + RTSS_ANEL_TAMANHO - anterior) % RTSS_ANEL_TAMANHO
+                        }
+                        None => RTSS_ANEL_TAMANHO,
+                    };
+                    let novos_ms: Vec<f64> = (0..delta)
+                        .map(|k| {
+                            let idx = (anel.pos + RTSS_ANEL_TAMANHO - delta + k)
+                                % RTSS_ANEL_TAMANHO;
+                            anel.frame_times_us[idx] as f64 / 1000.0
+                        })
+                        .collect();
+                    if let Some(sessao) = &mut self.sessao {
+                        sessao.registrar_frames(&novos_ms);
+                    }
+                    self.anel_pos_anterior = Some(anel.pos);
+                    ultimo_frame_ms = novos_ms.last().copied().filter(|v| *v > 0.0);
+                }
+                if ultimo_frame_ms.is_none() {
+                    ultimo_frame_ms = app.frame_time_us.map(|us| us as f64 / 1000.0);
+                }
+                let sessao_segundos = self
+                    .sessao_inicio
+                    .map(|t| t.elapsed().as_secs_f64());
+                let sessao = self.sessao.as_mut().unwrap();
+                sessao.registrar_amostra(
+                    Some(app.fps),
+                    gpu_temp_c,
+                    cpu_temp_c,
+                    potencia_total_w,
+                );
+                let recentes: Vec<f64> = sessao
+                    .frames_ms
+                    .iter()
+                    .rev()
+                    .take(180)
+                    .rev()
+                    .copied()
+                    .collect();
                 FpsInfo {
                     frametime_ms: frametime_ms(Some(app.fps)),
                     fps: Some(app.fps),
-                    average,
-                    one_percent_low: low,
+                    average: sessao.fps_medio(),
+                    one_percent_low: sessao.one_percent_low(),
+                    zero_one_percent_low: sessao.zero_one_percent_low(),
+                    frame_time_ultimo_ms: ultimo_frame_ms,
+                    frame_time_fonte: Some(sessao.fonte_frame_time().to_string()),
+                    stutters_sessao: Some(sessao.stutters),
+                    sessao_segundos,
+                    frame_times_ms: recentes,
                     game_name: Some(app.name),
                     rtss_running,
                 }
             }
             None => {
-                if self
-                    .fps_last_seen
-                    .map(|t| t.elapsed() > Duration::from_secs(10))
-                    .unwrap_or(true)
-                {
-                    self.fps_game = None;
-                    self.fps_samples.clear();
+                self.sem_jogo_seguidos += 1;
+                if self.sem_jogo_seguidos >= 5 && self.sessao.is_some() {
+                    self.encerrar_sessao();
                 }
                 if !rtss_running {
                     notes.push("fps: RTSS fechado, sem captura de FPS".into());
@@ -438,7 +552,8 @@ impl Collector {
         if ping_ms.is_none() {
             notes.push("ping_ms: sem resposta (internet?)".into());
         }
-        let fps = self.fps(&mut notes);
+        let gpu_temp_c = gpu.as_ref().and_then(|g| g.temperature_c);
+        let fps = self.fps(&mut notes, gpu_temp_c, cpu_temperature_c, power_total_w);
 
         Snapshot {
             cpu_name: self
@@ -461,6 +576,7 @@ impl Collector {
             power_total_w,
             ping_ms,
             fps,
+            ultima_sessao: self.ultima_sessao.clone(),
             disks: list,
             notes,
         }

@@ -32,3 +32,6 @@ jobs:
 
       - name: Testes da checagem horaria
         run: node tests/checagem-horaria.test.js
+
+      - name: Testes da sessao de jogo
+        run: node tests/sessao-jogo.test.js

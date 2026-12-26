@@ -9,12 +9,30 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 - **CPU** — temperatura, carga, potência e núcleos
 - **Memória** — uso, consumo somado CPU+GPU em W, custo em R$/h e a
   conta de luz acumulada (hoje/semana/mês)
-- **Desempenho** — relógio, FPS (média e 1% low), rede, ping, discos e recordes
+- **Desempenho** — relógio, FPS (média, 1% low e 0,1% low), rede, ping, discos e recordes
 
 ![Sensor Panel em tela cheia na telinha 1280×400](docs/sensor-panel.png)
 
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
+
+## Novidades da 1.2.0 — sessão de jogo
+
+- **Frame time real frame a frame** — no modo jogo, o gráfico mostra
+  os últimos frames de verdade e o valor é o tempo do último frame,
+  lidos do anel de frame times do RTSS (sem admin, sem programa
+  novo). Junto vêm o **0,1% low** (piores 0,1% frames da sessão;
+  aparece depois de 1000 frames) e o **contador de stutters**
+  (stutter = frame > 2× a mediana dos últimos 120 frames e > 25 ms).
+  Sem o anel numa leitura, volta para o frame time médio de cada
+  segundo, rotulado como média.
+- **Resumo da sessão ao fechar o jogo** — tempo, FPS médio, 1% low,
+  0,1% low, temperatura máxima GPU/CPU, consumo médio e custo em R$
+  da sessão (tarifa das Configurações). Fecha com clique/tecla ou
+  sozinho em 30s; sessão com menos de 60s não mostra. A última
+  sessão fica em `ultima-sessao.json` ao lado do exe.
+- **VRAM e RAM no modo jogo** — barrinhas com % e GB nos cartões da
+  GPU e da CPU. Sem fonte, `--`.
 
 ## Novidades da 1.1.5
 
@@ -89,8 +107,9 @@ numa pasta qualquer e abra `sensor-panel-ui.exe`.
   endereço, nunca a senha). Desligado por padrão; na primeira vez o
   Firewall do Windows pede permissão — permita só em redes privadas e
   não abra a porta no roteador.
-- Configurações, recordes e consumo ficam em arquivos JSON ao lado do
-  exe (`config.json`, `recordes-rust.json`, `consumo.json`,
+- Configurações, recordes, consumo e a última sessão de jogo ficam
+  em arquivos JSON ao lado do exe (`config.json`,
+  `recordes-rust.json`, `consumo.json`, `ultima-sessao.json`,
   `window-state.json`).
 
 ## Requisitos e fontes dos sensores

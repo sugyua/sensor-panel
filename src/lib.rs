@@ -10,6 +10,7 @@ pub mod atualizacao;
 pub mod collector;
 pub mod energia;
 pub mod phone;
+pub mod sessao;
 pub mod win;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,10 +59,25 @@ pub struct FpsInfo {
     /// Frame time medio do segundo em ms, derivado 1000/fps
     /// (o RTSS entrega FPS medio de 1s, nao frame a frame). 1.1.4.
     pub frametime_ms: Option<f64>,
-    /// Media das amostras de 1s da sessao do jogo atual.
+    /// Media da sessao do jogo atual (frame a frame quando ha anel
+    /// do RTSS; senao media das amostras de 1s). 1.2.0.
     pub average: Option<f64>,
-    /// 1% low das amostras da sessao (mesma conta do painel atual).
+    /// 1% low da sessao (piores 1% frames; reserva: amostras 1s).
     pub one_percent_low: Option<f64>,
+    /// 0,1% low da sessao (piores 0,1% frames). So com pelo menos
+    /// 1000 frames capturados; antes disso None ("--"). 1.2.0.
+    pub zero_one_percent_low: Option<f64>,
+    /// Frame time do ultimo frame de verdade (ms), do anel do RTSS.
+    /// None sem anel: ai vale frametime_ms (media do segundo).
+    pub frame_time_ultimo_ms: Option<f64>,
+    /// "rtss-anel" (frame a frame real) ou "amostras-1s" (media).
+    pub frame_time_fonte: Option<String>,
+    /// Stutters contados na sessao (criterio em sessao.rs).
+    pub stutters_sessao: Option<u64>,
+    /// Segundos da sessao atual (desde que o painel viu o jogo).
+    pub sessao_segundos: Option<f64>,
+    /// Frame times recentes (ms, ate 180) para o grafico real.
+    pub frame_times_ms: Vec<f64>,
     pub game_name: Option<String>,
     /// RTSS aberto (memoria compartilhada presente), mesmo sem jogo.
     pub rtss_running: bool,
@@ -86,6 +102,8 @@ pub struct Snapshot {
     /// Ping de internet (ms), cache de 5s. None sem internet.
     pub ping_ms: Option<u32>,
     pub fps: FpsInfo,
+    /// Resumo da ultima sessao de jogo encerrada (1.2.0 item 2).
+    pub ultima_sessao: Option<sessao::ResumoSessao>,
     pub disks: Vec<DiskInfo>,
     /// Motivos de campos null (fonte fechada, sem permissao etc.).
     pub notes: Vec<String>,
@@ -130,7 +148,7 @@ pub fn json_escape(s: &str) -> String {
     out
 }
 
-fn opt_f64(v: Option<f64>, decimals: usize) -> String {
+pub(crate) fn opt_f64(v: Option<f64>, decimals: usize) -> String {
     match v {
         Some(x) if x.is_finite() => format!("{x:.decimals$}"),
         _ => "null".to_string(),
@@ -153,7 +171,8 @@ fn opt_str(v: &Option<String>) -> String {
 
 /// Serializa o snapshot em JSON de uma linha (schema 3, sem serde).
 /// Campos dos schemas 1 e 2 mantidos com os mesmos nomes; a fase 3
-/// acrescenta power_total_w, ping_ms e fps{...}.
+/// acrescenta power_total_w, ping_ms e fps{...}; a 1.2.0 acrescenta
+/// campos no fps{...} e ultima_sessao (aditivo, schema continua 3).
 pub fn snapshot_to_json(s: &Snapshot) -> String {
     let disks: Vec<String> = s
         .disks
@@ -209,17 +228,33 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         .iter()
         .map(|n| format!("\"{}\"", json_escape(n)))
         .collect();
+    let frame_times: Vec<String> = s
+        .fps
+        .frame_times_ms
+        .iter()
+        .map(|v| format!("{v:.2}"))
+        .collect();
     let fps = format!(
-        "{{\"fps\":{},\"frametime_ms\":{},\"average\":{},\"one_percent_low\":{},\"game_name\":{},\"rtss_running\":{}}}",
+        "{{\"fps\":{},\"frametime_ms\":{},\"average\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"frame_time_ultimo_ms\":{},\"frame_time_fonte\":{},\"stutters_sessao\":{},\"sessao_segundos\":{},\"frame_times_ms\":[{}],\"game_name\":{},\"rtss_running\":{}}}",
         opt_f64(s.fps.fps, 0),
         opt_f64(s.fps.frametime_ms, 2),
         opt_f64(s.fps.average, 0),
         opt_f64(s.fps.one_percent_low, 0),
+        opt_f64(s.fps.zero_one_percent_low, 0),
+        opt_f64(s.fps.frame_time_ultimo_ms, 2),
+        opt_str(&s.fps.frame_time_fonte),
+        s.fps.stutters_sessao.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+        opt_f64(s.fps.sessao_segundos, 0),
+        frame_times.join(","),
         opt_str(&s.fps.game_name),
         s.fps.rtss_running,
     );
+    let ultima_sessao = match &s.ultima_sessao {
+        Some(r) => r.to_json(),
+        None => "null".to_string(),
+    };
     format!(
-        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"disks\":[{}],\"notes\":[{}]}}",
         json_escape(&s.cpu_name),
         s.cpu_percent.clamp(0.0, 100.0),
         s.cpu_cores,
@@ -237,6 +272,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         opt_f64(s.power_total_w, 1),
         s.ping_ms.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
         fps,
+        ultima_sessao,
         disks.join(","),
         notes.join(","),
     )
@@ -418,7 +454,35 @@ pub struct RtssApp {
     pub pid: u32,
     pub name: String,
     pub fps: f64,
+    /// dwTime1: fim do periodo de medicao (tick ms do Windows).
+    /// Entrada velha (app parou de apresentar) tem time1 antigo.
+    pub time1_ms: u32,
+    /// dwFrameTime: tempo do ultimo frame em microssegundos.
+    pub frame_time_us: Option<u32>,
+    /// Anel de frame times frame a frame, quando valido (1.2.0).
+    pub anel: Option<RtssAnel>,
 }
+
+/// Anel dwStatFrameTimeBuf[1024] do RTSS: tempo de cada frame em
+/// microssegundos, escrita circular. Offsets conferidos no PC real
+/// (26/12/2026, RTSS v2.21 / shared memory 0x20015): buffer no
+/// offset 924 da entrada do app, posicao de escrita em 5020
+/// (avancando ~FPS por segundo, com volta em 1024) e
+/// dwStatFrameTimeBufFramerate em 5024 (FPS x10). O campo em 280
+/// (dwFrameTime) batia com o ultimo frame do anel nas 3 amostras.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RtssAnel {
+    /// Proxima posicao de escrita (0..1024).
+    pub pos: usize,
+    /// Os 1024 tempos crus (microssegundos), na ordem do anel.
+    pub frame_times_us: Vec<u32>,
+}
+
+pub const RTSS_ANEL_OFFSET: usize = 924;
+pub const RTSS_ANEL_POS_OFFSET: usize = 5020;
+pub const RTSS_ANEL_TAMANHO: usize = 1024;
+/// dwFrameTime na entrada do app (microssegundos).
+pub const RTSS_FRAME_TIME_OFFSET: usize = 280;
 
 const RTSS_OFFSET_SETS: [(usize, usize, usize); 4] = [
     (276, 268, 272), // frames, time0, time1
@@ -478,7 +542,43 @@ pub fn parse_rtss(data: &[u8]) -> Option<Vec<RtssApp>> {
             }
         }
         if best > 0.0 && !name.is_empty() {
-            apps.push(RtssApp { pid, name, fps: best });
+            let frame_time_us = rd_u32(data, b + RTSS_FRAME_TIME_OFFSET)
+                .filter(|us| (200..=1_000_000).contains(us));
+            // Anel frame a frame: so com shared memory >= 2.5 e
+            // entrada grande o bastante, posicao valida e quase
+            // todos os tempos nao-zero plausiveis (200us..1s). Sem
+            // isso, anel None e a tela usa a media de 1s rotulada.
+            let versao = rd_u32(data, 4).unwrap_or(0);
+            let anel = if versao >= 0x0002_0005 && entry_size >= RTSS_ANEL_POS_OFFSET + 4 {
+                let pos = rd_u32(data, b + RTSS_ANEL_POS_OFFSET).unwrap_or(u32::MAX) as usize;
+                if pos < RTSS_ANEL_TAMANHO {
+                    let buf: Vec<u32> = (0..RTSS_ANEL_TAMANHO)
+                        .map(|k| rd_u32(data, b + RTSS_ANEL_OFFSET + k * 4).unwrap_or(0))
+                        .collect();
+                    let nao_zero = buf.iter().filter(|v| **v > 0).count();
+                    let plausiveis = buf
+                        .iter()
+                        .filter(|v| (200..=1_000_000).contains(*v))
+                        .count();
+                    if plausiveis >= 30 && plausiveis * 10 >= nao_zero * 9 {
+                        Some(RtssAnel { pos, frame_times_us: buf })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            apps.push(RtssApp {
+                pid,
+                name,
+                fps: best,
+                time1_ms: rd_u32(data, b + 272).unwrap_or(0),
+                frame_time_us,
+                anel,
+            });
         }
     }
     Some(apps)
@@ -575,7 +675,7 @@ impl Default for Config {
     }
 }
 
-fn cfg_num(text: &str, key: &str) -> Option<f64> {
+pub(crate) fn cfg_num(text: &str, key: &str) -> Option<f64> {
     let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
     let rest = text[at..].trim_start_matches([':', ' ', '\t', '\r', '\n']);
     let end = rest
@@ -596,7 +696,7 @@ fn cfg_bool(text: &str, key: &str) -> Option<bool> {
     }
 }
 
-fn cfg_str(text: &str, key: &str) -> Option<String> {
+pub(crate) fn cfg_str(text: &str, key: &str) -> Option<String> {
     let at = text.find(&format!("\"{key}\""))? + key.len() + 2;
     let rest = text[at..].trim_start_matches([':', ' ', '\t', '\r', '\n']);
     let rest = rest.strip_prefix('"')?;
@@ -871,7 +971,9 @@ mod tests {
                 one_percent_low: Some(99.0),
                 game_name: Some("jogo.exe".into()),
                 rtss_running: true,
+                ..Default::default()
             },
+            ultima_sessao: None,
             disks: vec![DiskInfo {
                 mount: "C:\\".into(),
                 total_bytes: 1_073_741_824_000,
@@ -927,6 +1029,59 @@ mod tests {
         // Assinatura errada / mapa curto: None.
         assert_eq!(parse_rtss(&[0u8; 64]), None);
         assert_eq!(parse_rtss(&[]), None);
+    }
+
+
+    #[test]
+    fn rtss_anel_frame_a_frame() {
+        // Entrada grande (como a real, 12416) com anel valido:
+        // buffer @924 com 10000us, pos @5020, dwFrameTime @280.
+        let entry = 8192usize;
+        let mut b = vec![0u8; 64 + entry];
+        b[0..4].copy_from_slice(&0x5254_5353u32.to_le_bytes());
+        b[4..8].copy_from_slice(&0x0002_0015u32.to_le_bytes()); // v2.21
+        b[8..12].copy_from_slice(&(entry as u32).to_le_bytes());
+        b[12..16].copy_from_slice(&64u32.to_le_bytes());
+        b[16..20].copy_from_slice(&1u32.to_le_bytes());
+        let base = 64;
+        b[base..base + 4].copy_from_slice(&20632u32.to_le_bytes());
+        b[base + 4..base + 4 + 15].copy_from_slice(b"coroq-engine.exe");
+        b[base + 268..base + 272].copy_from_slice(&1000u32.to_le_bytes());
+        b[base + 272..base + 276].copy_from_slice(&2000u32.to_le_bytes());
+        b[base + 276..base + 280].copy_from_slice(&97u32.to_le_bytes());
+        b[base + 280..base + 284].copy_from_slice(&10428u32.to_le_bytes());
+        for k in 0..RTSS_ANEL_TAMANHO {
+            let off = base + RTSS_ANEL_OFFSET + k * 4;
+            b[off..off + 4].copy_from_slice(&10000u32.to_le_bytes());
+        }
+        b[base + RTSS_ANEL_POS_OFFSET..base + RTSS_ANEL_POS_OFFSET + 4]
+            .copy_from_slice(&500u32.to_le_bytes());
+        let apps = parse_rtss(&b).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].fps, 97.0);
+        assert_eq!(apps[0].time1_ms, 2000);
+        assert_eq!(apps[0].frame_time_us, Some(10428));
+        let anel = apps[0].anel.as_ref().unwrap();
+        assert_eq!(anel.pos, 500);
+        assert_eq!(anel.frame_times_us.len(), 1024);
+        assert!(anel.frame_times_us.iter().all(|v| *v == 10000));
+
+        // Posicao invalida ou buffer lixo: anel None (reserva 1s),
+        // nunca frame inventado.
+        let mut c = b.clone();
+        c[base + RTSS_ANEL_POS_OFFSET..base + RTSS_ANEL_POS_OFFSET + 4]
+            .copy_from_slice(&9999u32.to_le_bytes());
+        assert!(parse_rtss(&c).unwrap()[0].anel.is_none());
+        let mut d = b.clone();
+        for k in 0..RTSS_ANEL_TAMANHO {
+            let off = base + RTSS_ANEL_OFFSET + k * 4;
+            d[off..off + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        assert!(parse_rtss(&d).unwrap()[0].anel.is_none());
+        // Versao antiga da shared memory: sem anel.
+        let mut e = b;
+        e[4..8].copy_from_slice(&0x0002_0000u32.to_le_bytes());
+        assert!(parse_rtss(&e).unwrap()[0].anel.is_none());
     }
 
     #[test]
@@ -1011,6 +1166,7 @@ mod tests {
             power_total_w: None,
             ping_ms: None,
             fps: FpsInfo { fps: Some(144.0), ..Default::default() },
+            ultima_sessao: None,
             disks: vec![],
             notes: vec![],
         };

@@ -209,6 +209,49 @@
   #modo-jogo section { align-items: center; text-align: center;
                        justify-content: flex-start; }
   #modo-jogo h2 { font-size: 1.3rem; margin-bottom: .45rem; max-width: 100%; }
+  /* 1.2.0 item 3: VRAM (cartao GPU) e RAM (cartao CPU) no modo
+     jogo: barrinha compacta com % e GB, sem poluir o numero
+     gigante; o grafico encolhe um pouco (flex). */
+  .mj-mem { align-self: stretch; margin-top: .55rem; }
+  .mj-mem .lbl { display: block; text-align: left; font-size: .72rem; }
+  .mj-mem .bar { height: .85rem; margin: .22rem 0 0; }
+  .mj-mem .bar > b { font-size: .78rem; }
+  /* 1.2.0 item 2: resumo da sessao ao fechar o jogo. Overlay
+     dispensavel por clique/tecla, some sozinho em 30s. */
+  #resumo-sessao {
+    position: fixed; inset: 0; z-index: 25; display: none;
+    background: rgba(5,8,14,.9); align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  #resumo-sessao.aberto { display: flex; }
+  #resumo-sessao .caixa {
+    background: var(--card1); color: var(--text); border: 1px solid var(--border);
+    border-radius: .6rem; padding: 1rem 1.4rem; width: min(94vw, 900px);
+    max-height: 94vh; overflow: hidden; text-align: center;
+  }
+  #resumo-sessao h3 { font-size: 1.5rem; margin-bottom: .15rem; }
+  #resumo-sessao .jogo { color: var(--muted); font-size: 1.02rem; margin-bottom: .8rem; }
+  #resumo-sessao .grade {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: .7rem 1rem;
+  }
+  #resumo-sessao .item .v { font-size: 1.65rem; font-weight: 800; line-height: 1.1;
+                            font-variant-numeric: tabular-nums; }
+  #resumo-sessao .item .k { font-size: .68rem; letter-spacing: .13em;
+                            text-transform: uppercase; color: var(--muted); }
+  #resumo-sessao .dica { color: var(--muted); font-size: .82rem; margin-top: .85rem; }
+  @media (max-height: 540px) {
+    #resumo-sessao .caixa { padding: .65rem 1.1rem; }
+    #resumo-sessao h3 { font-size: 1.25rem; }
+    #resumo-sessao .jogo { margin-bottom: .5rem; font-size: .95rem; }
+    #resumo-sessao .grade { gap: .45rem .8rem; }
+    #resumo-sessao .item .v { font-size: 1.35rem; }
+    #resumo-sessao .dica { margin-top: .55rem; }
+    .mj-mem { margin-top: .4rem; }
+    .mj-mem .bar { height: .75rem; }
+  }
+  @media (max-width: 760px), (max-aspect-ratio: 3/4) {
+    #resumo-sessao .grade { grid-template-columns: repeat(2, 1fr); }
+  }
   .mj-ft-rotulo { font-size: 1.15rem; font-weight: 700; margin-top: .55rem;
                   font-variant-numeric: tabular-nums; white-space: nowrap; }
   .mj-ft-rotulo small { color: var(--muted); font-weight: 600; }
@@ -244,6 +287,18 @@
     #config .caixa { grid-template-columns: 1fr; }
     #modo-jogo { grid-template-columns: 1fr 1fr; grid-template-rows: 1.2fr 1fr; }
     #modo-jogo .mj-fps { grid-column: 1 / -1; }
+  }
+  /* 1.2.0: telinha menor (800x480, 1024x600) com as barras novas:
+     numero e textos menores para nada cortar nos cartoes. */
+  @media (max-width: 1050px) and (max-height: 640px) {
+    .mj-num { font-size: 3.3rem; }
+    #modo-jogo h2 { font-size: 1rem; margin-bottom: .2rem; }
+    .mj-sub { font-size: 1rem; margin-top: .25rem; }
+    .mj-ft-rotulo { font-size: 1rem; margin-top: .3rem; }
+    #mj-game { font-size: .95rem; }
+    .mj-spark { min-height: .7rem; margin-top: .45rem; }
+    .mj-mem { margin-top: .35rem; }
+    #modo-jogo section { padding: .45rem .7rem; }
   }
   @media (max-width: 760px), (max-aspect-ratio: 3/4) {
     /* Telinha em pe (ex.: 400x1280): 4 cartoes empilhados. */
@@ -403,24 +458,45 @@
     <div class="mj-sub" id="mj-fps-sub">MÉDIA -- · 1% LOW --</div>
     <div class="mj-sub"><small id="mj-game">sem jogo</small></div>
     <div class="mj-ft-rotulo" id="mj-ft-rotulo"
-         title="Frame time médio de cada segundo (1000 ÷ FPS do RTSS)">frame time <span id="mj-ft">--</span> <small>ms</small></div>
+         title="Frame time frame a frame (anel do RTSS)"><span id="mj-ft-nome">frame time </span><span id="mj-ft">--</span> <small>ms</small></div>
     <div class="mj-spark"><canvas id="mj-ft-spark"></canvas></div>
   </section>
   <section class="mj-gpu" id="mj-card-gpu">
     <h2 id="mj-gpu-name">GPU</h2>
     <div class="mj-num temp-ok" id="mj-gpu-temp">--°C</div>
     <div class="mj-sub" id="mj-gpu-sub">carga --% · -- W</div>
+    <div class="mj-mem"><span class="lbl">VRAM</span>
+      <div class="bar" id="mj-vram-bar"><i></i><b>--</b></div></div>
     <div class="mj-spark"><canvas id="mj-gpu-spark"></canvas></div>
   </section>
   <section class="mj-cpu" id="mj-card-cpu">
     <h2 id="mj-cpu-name">CPU</h2>
     <div class="mj-num temp-ok" id="mj-cpu-temp">--°C</div>
     <div class="mj-sub" id="mj-cpu-sub">carga --% · -- W</div>
+    <div class="mj-mem"><span class="lbl">RAM</span>
+      <div class="bar" id="mj-ram-bar"><i></i><b>--</b></div></div>
     <div class="mj-spark"><canvas id="mj-cpu-spark"></canvas></div>
   </section>
 </div>
+<div id="resumo-sessao" title="Clique para fechar">
+  <div class="caixa">
+    <h3>Resumo da sessão</h3>
+    <div class="jogo" id="rs-jogo">--</div>
+    <div class="grade">
+      <div class="item"><div class="v" id="rs-tempo">--</div><div class="k">Tempo de jogo</div></div>
+      <div class="item"><div class="v" id="rs-fps">--</div><div class="k">FPS médio</div></div>
+      <div class="item"><div class="v" id="rs-low1">--</div><div class="k">1% low</div></div>
+      <div class="item"><div class="v" id="rs-low01">--</div><div class="k">0,1% low</div></div>
+      <div class="item"><div class="v" id="rs-gpu">--</div><div class="k">GPU máx</div></div>
+      <div class="item"><div class="v" id="rs-cpu">--</div><div class="k">CPU máx</div></div>
+      <div class="item"><div class="v" id="rs-w">--</div><div class="k">Consumo médio</div></div>
+      <div class="item"><div class="v" id="rs-custo">--</div><div class="k">Custo da sessão</div></div>
+    </div>
+    <p class="dica" id="rs-dica">Clique ou aperte uma tecla para fechar · fecha sozinho em 30s</p>
+  </div>
+</div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.1.5 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.2.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -459,7 +535,7 @@
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.1.5.</span>
+      <span id="update-status">Versão atual 1.2.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -574,9 +650,34 @@ function sparkYEscala(v, hgt, teto) {
   const pct = Math.min(1, Math.max(0, v / teto));
   return hgt - pad - pct * Math.max(1, hgt - 2 * pad);
 }
-// Frame time (1.1.4): o RTSS entrega FPS medio de cada segundo,
-// nao o tempo de cada frame; o ms e derivado honesto 1000/FPS
-// (media do segundo, stutter dentro do segundo fica suavizado).
+// Frame time: com o anel do RTSS (1.2.0) e frame a frame de
+// verdade; sem anel, o RTSS entrega FPS medio de cada segundo e o
+// ms e derivado honesto 1000/FPS (media do segundo, rotulado).
+// Resumo da sessao (1.2.0 item 2): some sozinho neste tempo.
+const RESUMO_TIMEOUT_MS = 30000;
+// Duracao legivel: "45s", "12min", "1h 05min".
+function formatarDuracao(seg) {
+  if (seg == null || !(seg >= 0)) return "--";
+  seg = Math.round(seg);
+  if (seg < 60) return seg + "s";
+  const min = Math.floor(seg / 60), h = Math.floor(min / 60);
+  if (!h) return min + "min";
+  return h + "h " + String(min % 60).padStart(2, "0") + "min";
+}
+// So mostra resumo novo (acabou de fechar neste processo), uma vez
+// por sessao, e nunca por cima de outro jogo rodando.
+function resumoDeveMostrar(r, mostradoFimUnix, jogando) {
+  return !!(r && r.nova && r.fim_unix && r.fim_unix !== mostradoFimUnix && !jogando);
+}
+// Barra de memoria (VRAM/RAM): % e GB; sem fonte = null (barra
+// vazia com "--", nunca numero inventado).
+function barraMemoria(usadoBytes, totalBytes) {
+  if (usadoBytes == null || !totalBytes) return null;
+  const usado = usadoBytes / 1073741824, total = totalBytes / 1073741824;
+  const pct = Math.min(100, Math.max(0, usado / total * 100));
+  const fmt = v => v.toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  return {pct: pct, label: fmt(usado) + " / " + fmt(total) + " GB · " + Math.round(pct) + "%"};
+}
 function frametimeMs(fps) {
   return fps != null && fps > 0 ? 1000 / fps : null;
 }
@@ -900,8 +1001,13 @@ function avaliarModoJogo(s) {
   if (!ativo) return;
   const g = s.gpu;
   $("mj-fps-now").textContent = f.fps != null ? num(f.fps) : "--";
-  $("mj-fps-sub").innerHTML = "MÉDIA " + num(f.average) + " · 1% LOW " + num(f.one_percent_low);
-  $("mj-game").textContent = f.game_name ? f.game_name.replace(/\.exe$/i, "") : "prévia do modo jogo (tecla G)";
+  $("mj-fps-sub").innerHTML = "MÉDIA " + num(f.average) + " · 1% LOW " + num(f.one_percent_low) +
+    " · 0,1% LOW " + num(f.zero_one_percent_low);
+  $("mj-game").textContent = f.game_name
+    ? f.game_name.replace(/\.exe$/i, "") +
+      (f.sessao_segundos != null ? " · sessão " + formatarDuracao(f.sessao_segundos) : "") +
+      (f.stutters_sessao != null ? " · stutters " + num(f.stutters_sessao) : "")
+    : "prévia do modo jogo (tecla G)";
   $("mj-gpu-name").textContent = g ? g.name.replace(/^AMD Radeon /, "AMD ") : "GPU";
   $("mj-gpu-temp").textContent = g && g.temperature_c != null ? num(g.temperature_c) + "°C" : "--°C";
   tempClass($("mj-gpu-temp"), g ? g.temperature_c : null);
@@ -916,12 +1022,31 @@ function avaliarModoJogo(s) {
   $("mj-cpu-sub").textContent = "carga " + num(s.cpu_percent) + "% · " +
     (s.cpu_power_w != null ? num(s.cpu_power_w) + " W" : "-- W") +
     (s.power_total_w != null ? " · total " + num(s.power_total_w) + " W" : "");
-  // Frame time: amostra de 1s, zera ao trocar de jogo.
+  // Barras VRAM/RAM (item 3): sem fonte, barra vazia com "--".
+  const vram = barraMemoria(g ? g.vram_used_bytes : null, g ? g.vram_total_bytes : null);
+  setBar("mj-vram-bar", vram ? vram.pct : null, vram ? vram.label : "--");
+  const ram = barraMemoria(s.ram_used_bytes, s.ram_total_bytes);
+  setBar("mj-ram-bar", ram ? ram.pct : null, ram ? ram.label : "--");
+  // Frame time (item 1): com anel do RTSS, grafico e valor sao
+  // frame a frame de verdade (ultimos frames); sem anel, media
+  // de cada segundo, rotulada como media.
   if (f.game_name !== mjJogoAtual) { mjJogoAtual = f.game_name; hist.ft.length = 0; }
-  const ft = f.frametime_ms != null ? f.frametime_ms : frametimeMs(f.fps);
-  if (jogando && ft != null) {
-    hist.ft.push(ft);
-    if (hist.ft.length > HIST_MAX) hist.ft.shift();
+  const frameReal = f.frame_time_fonte === "rtss-anel" &&
+    Array.isArray(f.frame_times_ms) && f.frame_times_ms.length > 1;
+  let ft;
+  if (frameReal) {
+    hist.ft = f.frame_times_ms.slice(-180);
+    ft = f.frame_time_ultimo_ms;
+    $("mj-ft-nome").textContent = "frame time (último frame) ";
+    $("mj-ft-rotulo").title = "Tempo real de cada frame (anel do RTSS); gráfico = últimos frames. Stutter = frame > 2x a mediana recente e > 25 ms";
+  } else {
+    ft = f.frametime_ms != null ? f.frametime_ms : frametimeMs(f.fps);
+    if (jogando && ft != null) {
+      hist.ft.push(ft);
+      if (hist.ft.length > HIST_MAX) hist.ft.shift();
+    }
+    $("mj-ft-nome").textContent = "frame time médio/s ";
+    $("mj-ft-rotulo").title = "Frame time médio de cada segundo (1000 ÷ FPS do RTSS); sem o anel frame a frame nesta leitura";
   }
   $("mj-ft").textContent = jogando && ft != null ? num(ft, 1) : "--";
   drawSpark("mj-ft-spark", hist.ft, frametimeTeto(hist.ft));
@@ -954,6 +1079,37 @@ function avisoCritico(cardId, temp) {
   }
   if (!critico) criticoDesde[cardId] = 0;
 }
+
+// ---- Resumo da sessao (1.2.0 item 2) ----
+let resumoMostradoFim = 0, resumoTimer = null;
+function fecharResumo() {
+  $("resumo-sessao").classList.remove("aberto");
+  if (resumoTimer) { clearTimeout(resumoTimer); resumoTimer = null; }
+}
+function mostrarResumo(r) {
+  resumoMostradoFim = r.fim_unix;
+  $("rs-jogo").textContent = (r.jogo || "").replace(/\.exe$/i, "") +
+    (r.stutters != null ? " · stutters " + num(r.stutters) : "") +
+    (r.fonte_frame_time === "amostras-1s" ? " · sem frame a frame nesta sessão" : "");
+  $("rs-tempo").textContent = formatarDuracao(r.duracao_segundos);
+  $("rs-fps").textContent = num(r.fps_medio);
+  $("rs-low1").textContent = num(r.one_percent_low);
+  $("rs-low01").textContent = num(r.zero_one_percent_low);
+  $("rs-gpu").textContent = r.gpu_temp_max_c != null ? num(r.gpu_temp_max_c) + "°C" : "--";
+  $("rs-cpu").textContent = r.cpu_temp_max_c != null ? num(r.cpu_temp_max_c) + "°C" : "--";
+  $("rs-w").textContent = r.potencia_media_w != null ? num(r.potencia_media_w) + " W" : "--";
+  $("rs-custo").textContent = r.custo_rs != null ? "R$ " + num(r.custo_rs, 2) : "--";
+  $("resumo-sessao").classList.add("aberto");
+  if (resumoTimer) clearTimeout(resumoTimer);
+  resumoTimer = setTimeout(fecharResumo, RESUMO_TIMEOUT_MS);
+}
+function avaliarResumo(s, jogando) {
+  if (jogando) { fecharResumo(); return; }
+  if (resumoDeveMostrar(s.ultima_sessao, resumoMostradoFim, jogando)) {
+    mostrarResumo(s.ultima_sessao);
+  }
+}
+$("resumo-sessao").addEventListener("click", fecharResumo);
 
 function render(s) {
   const g = s.gpu;
@@ -1067,12 +1223,17 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.1.5 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.2.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
+  avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
 }
 
 document.addEventListener("keydown", e => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if (!digitando && $("resumo-sessao").classList.contains("aberto")) {
+    fecharResumo();
+    return;
+  }
   if (e.key === "Escape" && $("config").classList.contains("aberto")) {
     fecharCfg();
   } else if (!digitando && (e.key === "Escape" || e.key === "F11")) {

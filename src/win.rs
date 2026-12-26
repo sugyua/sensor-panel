@@ -56,6 +56,9 @@ mod stub {
     pub fn ping_ms(_host: &str) -> Option<u32> {
         None
     }
+    pub fn tick_ms() -> Option<u32> {
+        None
+    }
     /// Fora do Windows: data UTC (so para testes/CLI).
     pub fn local_date() -> (i64, u32, u32) {
         let secs = std::time::SystemTime::now()
@@ -106,6 +109,7 @@ mod imp {
             overlapped: *mut c_void,
         ) -> i32;
         fn GetLastError() -> u32;
+        fn GetTickCount64() -> u64;
         fn GetLocalTime(out: *mut u16);
     }
 
@@ -703,6 +707,13 @@ mod imp {
             return None;
         }
         Some(read_u32(&reply, 8))
+    }
+
+    /// Tick do Windows em ms (32 bits baixos, mesmo relogio do
+    /// dwTime0/dwTime1 do RTSS): serve para saber se a entrada do
+    /// jogo no RTSS esta fresca ou e resto de app que parou.
+    pub fn tick_ms() -> Option<u32> {
+        Some(unsafe { GetTickCount64() } as u32)
     }
 
     /// Data local (ano, mes, dia) pelo relogio do Windows; a conta
