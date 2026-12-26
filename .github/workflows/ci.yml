@@ -23,3 +23,6 @@ jobs:
 
       - name: Testes de performance
         run: node tests/performance.test.js
+
+      - name: Testes do botao de atualizacao
+        run: node tests/botao-atualizacao.test.js

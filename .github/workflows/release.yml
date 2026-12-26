@@ -20,6 +20,7 @@ jobs:
           cargo test --features ui --bin sensor-panel-ui
           node tests/graficos.test.js
           node tests/performance.test.js
+          node tests/botao-atualizacao.test.js
 
       - name: Compilar
         run: |

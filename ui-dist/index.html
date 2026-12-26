@@ -200,7 +200,8 @@
     border-radius: .35rem; padding: .8rem 1rem; display: flex; flex-direction: column;
     justify-content: center; min-width: 0; overflow: hidden;
   }
-  #modo-jogo .mj-fps { --accent: #fb7185; align-items: center; text-align: center; }
+  #modo-jogo .mj-fps { --accent: #fb7185; align-items: center; text-align: center;
+                       justify-content: space-evenly; }
   #modo-jogo .mj-gpu { --accent: #4ade80; }
   #modo-jogo .mj-cpu { --accent: #22d3ee; }
   html[data-tema="daltonico"] #modo-jogo .mj-fps { --accent: #c084fc; }
@@ -211,10 +212,13 @@
   .mj-sub { font-size: 1.05rem; font-weight: 600; margin-top: .5rem; font-variant-numeric: tabular-nums;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mj-sub small { color: var(--muted); font-weight: 500; }
-  .mj-spark { height: 1.55rem; margin-top: .6rem; }
+  /* 1.1.3: grafico do modo jogo cresce e preenche o vazio do
+     cartao (antes era uma faixinha de 1.55rem perdida embaixo). */
+  .mj-spark { flex: 1 1 auto; min-height: 1.55rem; max-height: 10rem;
+              width: 100%; margin-top: .7rem; }
   .mj-spark canvas { width: 100%; height: 100%; }
   @media (max-height: 540px) {
-    .mj-num { font-size: 3.6rem; }
+    .mj-num { font-size: 4.1rem; }
     #modo-jogo section { padding: .5rem .8rem; }
     .mj-sub { font-size: .95rem; margin-top: .35rem; }
   }
@@ -281,7 +285,24 @@
   #config .linha-acao button.primario { background: #2563eb; color: #fff; border-color: #2563eb; }
   #alerta-qr-area { display: none; align-items: center; gap: 1rem; grid-column: 1 / -1; padding: .5rem 0; }
   #alerta-qr-area svg { width: 150px; height: 150px; background: #fff; border-radius: .4rem; }
-  #update-aviso { color: var(--warn); font-weight: 700; }
+  /* Botao de atualizacao na tela principal (1.1.3): so aparece
+     quando ha versao nova (renderUpdate liga/desliga). Sem
+     atualizacao ele nao existe na tela: display none, sem ocupar
+     espaco. Fica no rodape, em fluxo: nao cobre FPS nem
+     temperaturas, so encolhe os cartoes um pouquinho. */
+  #btn-update-main {
+    display: none; flex: none; align-items: center; gap: .45rem;
+    background: var(--warn); color: #1a1205; border: 0;
+    border-radius: .5rem; padding: .5rem 1.5rem;
+    font-size: 1.02rem; font-weight: 800; cursor: pointer;
+    white-space: nowrap; box-shadow: 0 2px 14px rgba(251,191,36,.35);
+  }
+  #btn-update-main:hover:not(:disabled) { filter: brightness(1.08); }
+  #btn-update-main:disabled { opacity: .65; cursor: default; box-shadow: none; }
+  #btn-update-main:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  #update-erro { display: none; color: var(--crit); font-weight: 700;
+                 overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
+  footer { align-items: center; }
 </style>
 </head>
 <body>
@@ -383,8 +404,9 @@
   </section>
 </div>
 <footer>
-  <span id="foot-left">Sensor Panel 1.1.2 · Rust</span>
-  <span id="update-aviso"></span>
+  <span id="foot-left">Sensor Panel 1.1.3 · Rust</span>
+  <button id="btn-update-main" type="button"></button>
+  <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
   <span id="foot-right">atualiza a cada 1s</span>
 </footer>
@@ -421,7 +443,7 @@
       <input type="checkbox" id="cfg-update-auto"></label>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.1.2.</span>
+      <span id="update-status">Versão atual 1.1.3.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -753,8 +775,10 @@ $("btn-alerta-teste").addEventListener("click", async () => {
 
 // ---- Atualizacao (item 1): status, verificar, atualizar ----
 let updateTimer = null;
+let updateBtnVisivel = false;
 function renderUpdate(u) {
-  const st = $("update-status"), btn = $("btn-update-apply"), aviso = $("update-aviso");
+  const st = $("update-status"), btn = $("btn-update-apply");
+  const btnMain = $("btn-update-main"), erroMain = $("update-erro");
   if (u.progresso) {
     st.textContent = u.progresso;
     btn.disabled = true;
@@ -772,9 +796,28 @@ function renderUpdate(u) {
     st.textContent = "Versão atual " + u.atual + " — nenhuma atualização disponível.";
     btn.disabled = true;
   }
-  aviso.textContent = u.disponivel
-    ? "⬆ versão " + u.disponivel + " disponível (Configurações)"
-    : "";
+  // Botao grande na tela principal (1.1.3): aparece SO com
+  // atualizacao disponivel (ou baixando/aplicando, desabilitado
+  // com o progresso). Sem atualizacao, verificando ou com erro
+  // de checagem: ausente de verdade (display none, sem espaco).
+  // Erro ao APLICAR (disponivel continua) mantem o botao para
+  // tentar de novo e mostra o erro ao lado dele.
+  const mostrar = !!(u.progresso || (u.disponivel && !u.verificando));
+  btnMain.style.display = mostrar ? "inline-flex" : "none";
+  if (mostrar) {
+    btnMain.disabled = !!u.progresso;
+    btnMain.textContent = u.progresso ? "⬆ " + u.progresso
+                                      : "⬆ Atualizar para " + u.disponivel;
+  }
+  const erroAplicar = mostrar && !u.progresso && u.erro ? u.erro : "";
+  erroMain.style.display = erroAplicar ? "inline" : "none";
+  erroMain.textContent = erroAplicar ? "⚠ " + erroAplicar : "";
+  erroMain.title = erroAplicar;
+  if (mostrar !== updateBtnVisivel) {
+    updateBtnVisivel = mostrar;
+    // Rodape cresceu/encolheu: tamanho dos graficos sera relido.
+    for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
+  }
   // Enquanto verifica/baixa, atualiza o status a cada 2s.
   const ativo = u.verificando || !!u.progresso;
   if (ativo && !updateTimer) {
@@ -786,13 +829,16 @@ function renderUpdate(u) {
 async function atualizarStatusUpdate() {
   try { renderUpdate(JSON.parse(await invoke("update_status"))); } catch (e) {}
 }
+async function aplicarUpdate() {
+  $("btn-update-apply").disabled = true;
+  $("btn-update-main").disabled = true;
+  try { renderUpdate(JSON.parse(await invoke("update_apply"))); } catch (e) {}
+}
 $("btn-update-check").addEventListener("click", async () => {
   try { renderUpdate(JSON.parse(await invoke("update_check"))); } catch (e) {}
 });
-$("btn-update-apply").addEventListener("click", async () => {
-  $("btn-update-apply").disabled = true;
-  try { renderUpdate(JSON.parse(await invoke("update_apply"))); } catch (e) {}
-});
+$("btn-update-apply").addEventListener("click", aplicarUpdate);
+$("btn-update-main").addEventListener("click", aplicarUpdate);
 atualizarStatusUpdate();
 setInterval(atualizarStatusUpdate, 60000);
 
@@ -975,7 +1021,7 @@ function render(s) {
   const notes = (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")).map(x =>
     x.replace(/disk temperature_c null em: ([A-Z]:)\\.*/, "Temperatura do disco $1 sem leitura sem admin (igual ao painel atual)"));
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.1.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.1.3 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
 }
 

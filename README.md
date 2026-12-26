@@ -16,6 +16,16 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.1.3
+
+- **Botão de atualização na tela principal** — quando há versão nova,
+  aparece um botão grande no rodapé ("⬆ Atualizar para X.Y.Z"); um
+  clique baixa e aplica, com sha256 conferido e a versão anterior
+  guardada. Sem atualização disponível, o botão não aparece — nada
+  ocupando espaço na telinha. O botão das Configurações continua igual.
+- **Modo jogo aproveita o espaço** — números maiores e gráficos de
+  carga mais altos preenchendo os cartões.
+
 ## Novidades da 1.1.0
 
 - **Atualização automática** — checa a release nova no GitHub ao abrir
