@@ -1045,7 +1045,7 @@ mod tests {
         b[16..20].copy_from_slice(&1u32.to_le_bytes());
         let base = 64;
         b[base..base + 4].copy_from_slice(&20632u32.to_le_bytes());
-        b[base + 4..base + 4 + 15].copy_from_slice(b"coroq-engine.exe");
+        b[base + 4..base + 4 + 16].copy_from_slice(b"coroq-engine.exe");
         b[base + 268..base + 272].copy_from_slice(&1000u32.to_le_bytes());
         b[base + 272..base + 276].copy_from_slice(&2000u32.to_le_bytes());
         b[base + 276..base + 280].copy_from_slice(&97u32.to_le_bytes());
