@@ -453,24 +453,25 @@
     align-items: center; justify-content: center; text-align: center;
   }
   #descanso.aberto { display: flex; }
-  #descanso-conteudo { padding: 1rem; max-width: 96vw; }
+  #descanso-conteudo { padding: .5rem 1rem; max-width: 98vw; }
+  /* 1.6.2: relogio dominante na telinha 1280x400, com segundos.
+     clamp por vh/vw: na vertical/estreita quem manda e a largura,
+     sem estourar. Numeros tabulares: a largura nao pula. */
   #descanso-relogio {
-    font-size: 7.2rem; font-weight: 800; line-height: 1;
+    font-size: clamp(4rem, min(52vh, 23vw), 17rem);
+    font-weight: 800; line-height: 1; white-space: nowrap;
     font-variant-numeric: tabular-nums; letter-spacing: .01em;
   }
-  #descanso-data { font-size: 1.35rem; color: var(--muted); margin-top: .4rem; }
-  #descanso-clima { font-size: 1.6rem; font-weight: 700; margin-top: 1.1rem;
+  #descanso-segundos { font-size: .45em; font-weight: 700; color: var(--muted); }
+  #descanso-data { font-size: clamp(1rem, min(8.5vh, 5vw), 2.8rem);
+                   color: var(--muted); margin-top: .15em; }
+  #descanso-clima { font-size: clamp(1.1rem, min(9.5vh, 6vw), 3.2rem);
+                    font-weight: 700; margin-top: .35em;
                     font-variant-numeric: tabular-nums; }
-  #descanso-clima small { color: var(--muted); font-weight: 600; font-size: 1.05rem; }
-  #descanso-consumo { font-size: 1.25rem; margin-top: .55rem;
-                      font-variant-numeric: tabular-nums; }
-  #descanso-consumo small { color: var(--muted); }
-  @media (max-height: 540px) {
-    #descanso-relogio { font-size: 6.2rem; }
-    #descanso-data { font-size: 1.15rem; margin-top: .2rem; }
-    #descanso-clima { font-size: 1.35rem; margin-top: .7rem; }
-    #descanso-consumo { font-size: 1.1rem; margin-top: .35rem; }
-  }
+  #descanso-clima small { color: var(--muted); font-weight: 600; font-size: .65em; }
+  #descanso-consumo { font-size: clamp(1rem, min(8vh, 5vw), 2.6rem);
+                      margin-top: .25em; font-variant-numeric: tabular-nums; }
+  #descanso-consumo small { color: var(--muted); font-size: .7em; }
   /* 1.5.0: animacoes fluidas. Fade curto nas trocas de tela e
      barras acompanhando o tick de 1s sem tranco. Desligavel nas
      Configuracoes (body.sem-animacao). 1.5.3: a config manda
@@ -481,11 +482,6 @@
   body:not(.sem-animacao) .bar > i { transition: width .3s linear, background .3s; }
   body.sem-animacao *, body.sem-animacao *::before, body.sem-animacao *::after {
     animation-duration: .01ms !important; transition-duration: .01ms !important;
-  }
-  @media (max-width: 760px), (max-aspect-ratio: 3/4) {
-    #descanso-relogio { font-size: 4.6rem; }
-    #descanso-clima { font-size: 1.15rem; }
-    #descanso-consumo { font-size: 1rem; }
   }
 </style>
 </head>
@@ -627,7 +623,7 @@
 </div>
 <div id="descanso" title="Tela de descanso: mexa no mouse/teclado/controle ou abra um jogo para sair">
   <div id="descanso-conteudo">
-    <div id="descanso-relogio">--:--</div>
+    <div id="descanso-relogio"><span id="descanso-hora">--:--</span><span id="descanso-segundos">:--</span></div>
     <div id="descanso-data">--</div>
     <div id="descanso-clima" style="display:none"></div>
     <div id="descanso-consumo" style="display:none"></div>
@@ -635,7 +631,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.6.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.6.2 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -733,7 +729,7 @@
       desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.6.1.</span>
+      <span id="update-status">Versão atual 1.6.2.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -2076,6 +2072,21 @@ async function buscarClimaDescanso() {
     }
   } catch (e) { /* sem clima: a linha some, o resto continua */ }
 }
+let _descansoHoraAtual = null, _descansoSegAtual = null;
+function atualizarRelogioDescanso() {
+  const agora = new Date();
+  const p2 = (n) => String(n).padStart(2, "0");
+  const hora = p2(agora.getHours()) + ":" + p2(agora.getMinutes());
+  const seg = ":" + p2(agora.getSeconds());
+  if (hora !== _descansoHoraAtual) {
+    _descansoHoraAtual = hora;
+    $("descanso-hora").textContent = hora;
+  }
+  if (seg !== _descansoSegAtual) {
+    _descansoSegAtual = seg;
+    $("descanso-segundos").textContent = seg;
+  }
+}
 function fecharDescansoManual() {
   // Clique/tecla na telinha sai na hora e nao volta por 1 min
   // (a interacao tambem zera o idle do Windows).
@@ -2109,8 +2120,7 @@ function avaliarProtecaoEDescanso(s) {
   }
   if (!mostrar) return;
   const agora = new Date();
-  $("descanso-relogio").textContent =
-    agora.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+  atualizarRelogioDescanso();
   const d = agora.toLocaleDateString("pt-BR",
     {weekday: "long", day: "numeric", month: "long"});
   $("descanso-data").textContent = d.charAt(0).toUpperCase() + d.slice(1);
@@ -2138,6 +2148,7 @@ let _atividadeTextoAtual = null;
 setInterval(async () => {
   const configAberta = $("config").classList.contains("aberto");
   if (!_descansoAberto && !configAberta) return;
+  if (_descansoAberto) atualizarRelogioDescanso();
   try {
     const a = JSON.parse(await invoke("atividade_status"));
     if (_descansoAberto && a.idle_segundos != null &&
@@ -2285,7 +2296,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.6.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.6.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);

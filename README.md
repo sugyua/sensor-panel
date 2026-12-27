@@ -16,6 +16,16 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.6.2 — relógio de descanso gigante, com segundos
+
+- A tela de descanso aproveita a telinha de verdade: relógio
+  dominante ocupando a maior parte da altura, **com segundos**
+  (HH:MM:SS, segundos um pouco menores, números tabulares sem
+  pular de largura), e data, clima e consumo/custo também
+  maiores. Escala por `clamp` de vh/vw, sem estourar em telinha
+  vertical/estreita. Pixel shift, escurecimento noturno e
+  acordar por atividade inalterados.
+
 ## Novidades da 1.6.1 — diagnóstico de atividade no CLI
 
 - `sensor-core --atividade` imprime o diagnóstico (idle

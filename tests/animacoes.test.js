@@ -171,7 +171,7 @@ ok(html.includes("referencias: [16.7, 33.3]"), "referencias 16,7/33,3ms no grafi
 ok(html.includes("frame time (mediana)"), "rotulo honesto da mediana");
 ok(html.includes("estadoMotorTexto"), "estado do motor no rodape");
 ok(html.includes("anim.erros++"), "erro de desenho nao mata o motor");
-ok(html.includes("Sensor Panel 1.6.1"), "versao 1.6.1 na tela");
+ok(html.includes("Sensor Panel 1.6.2"), "versao 1.6.2 na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes de animacoes passaram");

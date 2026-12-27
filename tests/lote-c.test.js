@@ -142,8 +142,14 @@ ok(bin.includes("get_clima") && bin.includes("ClimaCache"),
    "comando de clima com cache no Rust (busca em segundo plano)");
 
 // Versao 1.4.0 na tela e padroes documentados na config.
-ok(html.includes("Sensor Panel 1.6.1") && !html.includes("Sensor Panel 1.6.0"),
-   "versao 1.6.1 na tela");
+ok(html.includes("Sensor Panel 1.6.2") && !html.includes("Sensor Panel 1.6.1"),
+   "versao 1.6.2 na tela");
+// 1.6.2: relogio do descanso gigante com segundos.
+ok(html.includes('id="descanso-segundos"') &&
+   html.includes("atualizarRelogioDescanso") &&
+   html.includes("getSeconds()") &&
+   html.includes("min(52vh, 23vw)"),
+   "descanso: relogio dominante (clamp vh/vw) com segundos");
 ok(lib.includes("noturno_inicio_hora: 23") && lib.includes("descanso_minutos: 5"),
    "padroes no nucleo (23h-7h leve, descanso 5 min desde a 1.6.0)");
 

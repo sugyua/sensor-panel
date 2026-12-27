@@ -1,4 +1,4 @@
-Sensor Panel 1.6.1 — Rust
+Sensor Panel 1.6.2 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,12 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.6.2 — relógio de descanso gigante, com segundos
+  - Tela de descanso aproveitando a telinha: relógio dominante
+    com segundos (HH:MM:SS), data, clima e consumo/custo
+    maiores, escala por clamp de vh/vw sem estourar na
+    vertical. Acordar por atividade inalterado.
 
 NOVIDADES DA 1.6.1 — diagnóstico de atividade no CLI
   - sensor-core --atividade imprime o diagnóstico em JSON.
