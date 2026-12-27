@@ -1,4 +1,4 @@
-Sensor Panel 1.7.0 — Rust
+Sensor Panel 1.8.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,21 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.8.0 — conta de luz em gráfico, comparativo, alertas
+  - Gráfico da conta de luz: barrinhas dos últimos 7 dias nas
+    Configurações e na página do celular, total do mês do
+    calendário e média por dia com registro. Dia sem registro =
+    barra vazia com --, nunca zero inventado.
+  - Comparativo de sessões: resumo e celular mostram "hoje vs
+    sua média" do mesmo jogo (FPS, 1% low, GPU máx, custo);
+    menos de 2 sessões anteriores = sem média fingida.
+    Exportar sessões JSON/CSV nas Configurações (pasta
+    exportacoes) e por download na página do celular.
+  - Alertas ntfy: temperatura crítica, VRAM e disco, limites
+    editáveis no painel e no celular (85 °C / 95% / 92%),
+    enviar teste, uma vez por episódio (rearma ao normalizar).
+    Desligado por padrão; assinar pelo QR na telinha.
 
 NOVIDADES DA 1.7.0 — espera agora, celular com QR+PIN, clima completo
   - Entrar em espera agora: botão nas Configurações, atalho

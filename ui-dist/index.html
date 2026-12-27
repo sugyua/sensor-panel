@@ -353,6 +353,18 @@
   #config .linha-acao button:disabled { opacity: .45; cursor: default; }
   #config .linha-acao button.primario { background: #2563eb; color: #fff; border-color: #2563eb; }
   #alerta-qr-area { display: none; align-items: center; gap: 1rem; grid-column: 1 / -1; padding: .5rem 0; }
+  /* 1.8.0 item 4: grafico da conta de luz (7 dias) nas
+     Configuracoes. Dia sem registro = barra vazia com --. */
+  #energia-barras { grid-column: 1 / -1; display: flex; align-items: flex-end;
+                    gap: .5rem; height: 7.5rem; padding-top: .4rem; }
+  #energia-barras .barra { flex: 1; display: flex; flex-direction: column;
+                           align-items: center; justify-content: flex-end;
+                           gap: .25rem; height: 100%; font-variant-numeric: tabular-nums; }
+  #energia-barras .barra i { display: block; width: 100%; min-height: 2px;
+                             background: #2563eb; border-radius: .25rem .25rem 0 0; }
+  #energia-barras .barra.vazia i { background: var(--bar-bg); }
+  #energia-barras .barra b { font-size: .78rem; }
+  #energia-barras .barra span { color: var(--muted); font-size: .72rem; }
   #alerta-qr-area svg { width: 150px; height: 150px; background: #fff; border-radius: .4rem; }
   /* Botao de atualizacao na tela principal (1.1.3): so aparece
      quando ha versao nova (renderUpdate liga/desliga). Sem
@@ -636,7 +648,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.7.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.8.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -755,23 +767,45 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.7.0.</span>
+      <span id="update-status">Versão atual 1.8.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
     <p class="dica">A checagem só avisa. Baixar e aplicar é clique seu:
       o zip vem do GitHub oficial do projeto, o sha256 é conferido e a
       versão anterior fica guardada para voltar atrás.</p>
-    <div class="secao">Conta de luz (total estimado do PC)</div>
+    <div class="secao">Conta de luz (total estimado do PC) — últimos 7 dias</div>
+    <div id="energia-barras"></div>
     <div class="linha-acao"><span id="energia-resumo">Contando a partir da instalação…</span></div>
+    <p class="dica">Barra vazia com -- = dia sem registro (painel fechado ou
+      antes da instalação), não é zero medido. O mesmo gráfico aparece na
+      página do celular.</p>
+    <div class="secao">Sessões de jogo</div>
+    <div class="linha-acao">
+      <button id="btn-exportar-json">Exportar sessões (JSON)</button>
+      <button id="btn-exportar-csv">Exportar sessões (CSV)</button>
+      <span id="exportar-status"></span>
+    </div>
+    <p class="dica">Grava o histórico de sessões na pasta exportacoes, ao lado
+      do painel. Pelo celular pareado também dá para baixar.</p>
     <div class="secao">Alerta no celular</div>
-    <label>Alertar temperatura crítica e disco cheio
+    <label>Alertar temperatura crítica, VRAM e disco cheio
       <input type="checkbox" id="cfg-alerta"></label>
+    <label>Alerta: temperatura crítica a partir de (°C)
+      <input type="number" id="cfg-alerta-temp" min="50" max="110" step="1"></label>
+    <label>Alerta: VRAM a partir de (%)
+      <input type="number" id="cfg-alerta-vram" min="50" max="100" step="1"></label>
+    <label>Alerta: disco a partir de (% usado)
+      <input type="number" id="cfg-alerta-disco" min="50" max="100" step="1"></label>
     <p class="dica">Desligado por padrão. Ao ligar e salvar, aparece um QR
       para assinar no app ntfy do celular (sem conta, sem custo). Atenção:
       o aviso sai pela internet para o serviço ntfy.sh, com o nome do
       disco e a temperatura — nada além disso. O tópico é aleatório e
-      fica só neste PC; quem tiver o tópico recebe os alertas.</p>
+      fica só neste PC; quem tiver o tópico recebe os alertas. Cada alerta
+      dispara uma vez por episódio e só rearma depois que a condição
+      normaliza (sem repetir a cada minuto). Ligar/desligar e os limites
+      também dá pela página do celular pareado; assinar continua por este
+      QR, na telinha.</p>
     <div id="alerta-qr-area">
       <div id="alerta-qr-svg"></div>
       <div>
@@ -942,7 +976,18 @@ function layoutValido(v) {
 function textoComparacaoHistorico(r) {
   if (!r || r.hist_primeira_sessao == null) return "";
   const n = v => v == null ? "--" : Math.round(v).toLocaleString("pt-BR");
+  const rs = v => v == null ? "--" : "R$ " + v.toLocaleString("pt-BR",
+    {minimumFractionDigits: 2, maximumFractionDigits: 2});
   if (r.hist_primeira_sessao) return "Primeira sessão registrada deste jogo.";
+  // 1.8.0 item 5: hoje vs sua media (2+ sessoes anteriores).
+  if (r.hist_media_fps_medio != null) {
+    return "Hoje vs sua média deste jogo (" + r.hist_sessoes_anteriores +
+      " sessões anteriores): FPS médio " + n(r.fps_medio) + " vs " +
+      n(r.hist_media_fps_medio) + " · 1% low " + n(r.one_percent_low) +
+      " vs " + n(r.hist_media_one_percent_low) + " · GPU máx " +
+      n(r.gpu_temp_max_c) + "°C vs " + n(r.hist_media_gpu_temp_max_c) +
+      "°C · custo " + rs(r.custo_rs) + " vs " + rs(r.hist_media_custo_rs) + ".";
+  }
   let texto = "Hoje vs melhor sessão deste jogo: FPS médio " + n(r.fps_medio) +
     " vs " + n(r.hist_melhor_fps_medio) + " · 1% low " + n(r.one_percent_low) +
     " vs " + n(r.hist_melhor_one_percent_low);
@@ -1742,6 +1787,7 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            iniciar_com_windows: false, atalho_oficial: false,
            modo_jogo: true, atualizacao_automatica: true,
            alerta_celular_ligado: false, alerta_topico: "",
+           alerta_temp_c: 85, alerta_vram_percent: 95, alerta_disco_percent: 92,
            modo_jogo_layout: "3cartoes", silenciar_aviso_temp_disco_e: false,
            protecao_noturna: true, noturno_inicio_hora: 23, noturno_fim_hora: 7,
            noturno_intensidade_percent: 25, escurecer_parado: true,
@@ -1800,6 +1846,9 @@ function preencherCfg() {
   $("cfg-silenciar-disco-e").checked = !!cfg.silenciar_aviso_temp_disco_e;
   $("cfg-update-auto").checked = cfg.atualizacao_automatica !== false;
   $("cfg-alerta").checked = !!cfg.alerta_celular_ligado;
+  $("cfg-alerta-temp").value = cfg.alerta_temp_c;
+  $("cfg-alerta-vram").value = cfg.alerta_vram_percent;
+  $("cfg-alerta-disco").value = cfg.alerta_disco_percent;
   $("cfg-noturno").checked = cfg.protecao_noturna !== false;
   $("cfg-noturno-inicio").value = cfg.noturno_inicio_hora;
   $("cfg-noturno-fim").value = cfg.noturno_fim_hora;
@@ -1858,6 +1907,9 @@ async function salvarCfg() {
     silenciar_aviso_temp_disco_e: $("cfg-silenciar-disco-e").checked,
     atualizacao_automatica: $("cfg-update-auto").checked,
     alerta_celular_ligado: $("cfg-alerta").checked,
+    alerta_temp_c: Math.min(110, Math.max(50, parseFloat($("cfg-alerta-temp").value) || 85)),
+    alerta_vram_percent: Math.min(100, Math.max(50, parseFloat($("cfg-alerta-vram").value) || 95)),
+    alerta_disco_percent: Math.min(100, Math.max(50, parseFloat($("cfg-alerta-disco").value) || 92)),
     protecao_noturna: $("cfg-noturno").checked,
     noturno_inicio_hora: parseInt($("cfg-noturno-inicio").value, 10),
     noturno_fim_hora: parseInt($("cfg-noturno-fim").value, 10),
@@ -1915,6 +1967,17 @@ async function mostrarAlertaQr() {
       area.style.display = "none";
     }
   } catch (e) { area.style.display = "none"; }
+}
+// 1.8.0 item 5: exportar sessoes pelo painel (pasta exportacoes).
+for (const [id, formato] of [["btn-exportar-json", "json"], ["btn-exportar-csv", "csv"]]) {
+  $(id).addEventListener("click", async () => {
+    $("exportar-status").textContent = "Exportando…";
+    try {
+      $("exportar-status").textContent = await invoke("exportar_historico", {formato});
+    } catch (e) {
+      $("exportar-status").textContent = "Erro: " + e;
+    }
+  });
 }
 $("btn-alerta-teste").addEventListener("click", async () => {
   $("alerta-teste-status").textContent = "Enviando…";
@@ -2449,10 +2512,29 @@ function render(s) {
     const desde = en.desde_unix
       ? new Date(en.desde_unix * 1000).toLocaleDateString("pt-BR")
       : "agora";
+    // 1.8.0 item 4: barrinhas dos ultimos 7 dias (null = sem
+    // registro, barra vazia com --, nunca zero inventado).
+    const dias = en.ultimos_7_dias || [];
+    const maxKwh = Math.max(0.001, ...dias.map(d => d.kwh || 0));
+    $("energia-barras").innerHTML = dias.map(d => {
+      const rot = d.data.slice(8, 10) + "/" + d.data.slice(5, 7);
+      if (d.kwh == null)
+        return '<div class="barra vazia"><b>--</b><i style="height:2px"></i><span>' + rot + "</span></div>";
+      const h = Math.max(3, Math.round(d.kwh / maxKwh * 72));
+      return '<div class="barra"><b>' + rs(d.kwh) + '</b><i style="height:' + h +
+        'px"></i><span>' + rot + "</span></div>";
+    }).join("");
     $("energia-resumo").innerHTML =
       "Hoje <b>" + rs(en.hoje_kwh) + "</b> (" + num(en.hoje_kwh, 3) + " kWh) · " +
       "semana <b>" + rs(en.semana_kwh) + "</b> (" + num(en.semana_kwh, 2) + " kWh) · " +
-      "mês <b>" + rs(en.mes_kwh) + "</b> (" + num(en.mes_kwh, 2) + " kWh). " +
+      "mês (30 dias) <b>" + rs(en.mes_kwh) + "</b> (" + num(en.mes_kwh, 2) + " kWh)" +
+      (en.mes_calendario_kwh != null
+        ? " · mês do calendário <b>" + rs(en.mes_calendario_kwh) + "</b>" +
+          (en.mes_media_dia_kwh != null
+            ? " · média " + rs(en.mes_media_dia_kwh) + "/dia (" +
+              en.mes_dias_com_dado + " dia(s) com registro)"
+            : " · sem dia com registro no mês")
+        : "") + ". " +
       "Contando desde " + desde + ", só com o painel aberto." +
       (en.formula_pc_desde_unix
         ? " Total estimado do PC desde " +
@@ -2469,7 +2551,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.7.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.8.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);

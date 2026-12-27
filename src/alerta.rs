@@ -4,19 +4,38 @@
 //! tela mostra o QR para assinar no telefone. O aviso sai pela
 //! internet para ntfy.sh — isso fica escrito na tela.
 //!
-//! Alertas: temperatura critica (>= 85 C, mesmo limite do cartao
-//! que pisca) e disco quase cheio (>= 92% usado). Anti-spam: cada
-//! alerta dispara uma vez por episodio e so repete apos o cooldown
-//! se a condicao continuar; normalizou, o episodio zera.
+//! Alertas (1.8.0): temperatura critica, VRAM no talo e disco
+//! enchendo, com limites editaveis no painel e no celular
+//! (padroes 85 C / 95% / 92%). Anti-spam: cada alerta dispara
+//! UMA vez por episodio e so rearma depois que a condicao
+//! normaliza (com histerese) — nada de repetir a cada minuto.
 
 use crate::{percent_used, Snapshot};
 use std::collections::HashMap;
 
 pub const TEMP_CRITICA_C: f64 = 85.0;
-pub const TEMP_NORMALIZA_C: f64 = 80.0;
 pub const DISCO_CRITICO_PERCENT: f64 = 92.0;
-pub const DISCO_NORMALIZA_PERCENT: f64 = 90.0;
-pub const COOLDOWN_SECS: u64 = 30 * 60;
+pub const VRAM_CRITICA_PERCENT: f64 = 95.0;
+
+/// Limites editaveis (1.8.0), vindos da config. Normalizar usa
+/// histerese: temperatura 5 C abaixo do limite, percentuais
+/// 5 pontos (VRAM) / 2 pontos (disco) abaixo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LimitesAlerta {
+    pub temp_c: f64,
+    pub vram_percent: f64,
+    pub disco_percent: f64,
+}
+
+impl Default for LimitesAlerta {
+    fn default() -> Self {
+        LimitesAlerta {
+            temp_c: TEMP_CRITICA_C,
+            vram_percent: VRAM_CRITICA_PERCENT,
+            disco_percent: DISCO_CRITICO_PERCENT,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alerta {
@@ -34,39 +53,60 @@ pub struct AlertState {
 impl AlertState {
     /// Avalia o snapshot e devolve os alertas que devem ser
     /// enviados agora (ja com anti-spam aplicado). `ligado` falso
-    /// ou topico vazio = nenhum alerta, e o estado nao acumula.
-    pub fn avaliar(&mut self, s: &Snapshot, ligado: bool, now_unix: u64) -> Vec<Alerta> {
+    /// = nenhum alerta, e o estado nao acumula. Uma vez por
+    /// episodio: so rearma depois de normalizar.
+    pub fn avaliar(
+        &mut self,
+        s: &Snapshot,
+        ligado: bool,
+        limites: LimitesAlerta,
+    ) -> Vec<Alerta> {
         if !ligado {
             self.enviados.clear();
             return Vec::new();
         }
-        let mut candidatos: Vec<(Alerta, bool)> = Vec::new(); // (alerta, normalizou)
-        if let Some(t) = s.cpu_temperature_c {
-            candidatos.push((
-                Alerta {
-                    chave: "temp-cpu".into(),
-                    titulo: "Sensor Panel: CPU quente".into(),
-                    mensagem: format!("Temperatura da CPU em {t:.0}°C (crítico a partir de 85°C)."),
-                },
-                t < TEMP_NORMALIZA_C,
-            ));
-            // So vira candidato de envio se estiver critica; abaixo
-            // disso o par serve apenas para normalizar o episodio.
-            if t < TEMP_CRITICA_C {
-                candidatos.last_mut().unwrap().0.mensagem.clear();
+        // (alerta, normalizou); mensagem vazia = fora da zona
+        // critica (o par serve so para normalizar o episodio).
+        let mut candidatos: Vec<(Alerta, bool)> = Vec::new();
+        let mut temp = |chave: &str, nome: &str, t: f64| {
+            let mut a = Alerta {
+                chave: chave.into(),
+                titulo: format!("Sensor Panel: {nome} quente"),
+                mensagem: format!(
+                    "Temperatura da {nome} em {t:.0}°C (crítico a partir de {:.0}°C).",
+                    limites.temp_c
+                ),
+            };
+            if t < limites.temp_c {
+                a.mensagem.clear();
             }
+            candidatos.push((a, t < limites.temp_c - 5.0));
+        };
+        if let Some(t) = s.cpu_temperature_c {
+            temp("temp-cpu", "CPU", t);
         }
         if let Some(g) = &s.gpu {
             if let Some(t) = g.temperature_c {
-                let mut a = Alerta {
-                    chave: "temp-gpu".into(),
-                    titulo: "Sensor Panel: GPU quente".into(),
-                    mensagem: format!("Temperatura da GPU em {t:.0}°C (crítico a partir de 85°C)."),
-                };
-                if t < TEMP_CRITICA_C {
-                    a.mensagem.clear();
+                temp("temp-gpu", "GPU", t);
+            }
+            if let (Some(usado), Some(total)) = (g.vram_used_bytes, g.vram_total_bytes) {
+                if total > 0 {
+                    let pct = percent_used(usado, total);
+                    let mut a = Alerta {
+                        chave: "vram".into(),
+                        titulo: "Sensor Panel: VRAM no talo".into(),
+                        mensagem: format!(
+                            "VRAM em {pct:.0}% ({:.1} de {:.1} GB; alerta a partir de {:.0}%).",
+                            usado as f64 / 1_073_741_824.0,
+                            total as f64 / 1_073_741_824.0,
+                            limites.vram_percent
+                        ),
+                    };
+                    if pct < limites.vram_percent {
+                        a.mensagem.clear();
+                    }
+                    candidatos.push((a, pct < limites.vram_percent - 5.0));
                 }
-                candidatos.push((a, t < TEMP_NORMALIZA_C));
             }
         }
         for d in &s.disks {
@@ -76,14 +116,15 @@ impl AlertState {
                 chave: format!("disco-{}", d.mount),
                 titulo: "Sensor Panel: disco quase cheio".into(),
                 mensagem: format!(
-                    "Disco {} com {usado:.0}% usado ({livre_gb:.1} GB livres).",
-                    d.mount.trim_end_matches('\\')
+                    "Disco {} com {usado:.0}% usado ({livre_gb:.1} GB livres; alerta a partir de {:.0}%).",
+                    d.mount.trim_end_matches('\\'),
+                    limites.disco_percent
                 ),
             };
-            if usado < DISCO_CRITICO_PERCENT {
+            if usado < limites.disco_percent {
                 a.mensagem.clear();
             }
-            candidatos.push((a, usado < DISCO_NORMALIZA_PERCENT));
+            candidatos.push((a, usado < limites.disco_percent - 2.0));
         }
 
         let mut enviar = Vec::new();
@@ -95,12 +136,9 @@ impl AlertState {
             if alerta.mensagem.is_empty() {
                 continue; // zona morta entre normalizar e critico
             }
-            match self.enviados.get(&alerta.chave) {
-                Some(&ultimo) if now_unix.saturating_sub(ultimo) < COOLDOWN_SECS => {}
-                _ => {
-                    self.enviados.insert(alerta.chave.clone(), now_unix);
-                    enviar.push(alerta);
-                }
+            if !self.enviados.contains_key(&alerta.chave) {
+                self.enviados.insert(alerta.chave.clone(), 1);
+                enviar.push(alerta);
             }
         }
         enviar
@@ -192,39 +230,57 @@ mod tests {
     #[test]
     fn desligado_nao_alerta() {
         let mut st = AlertState::default();
-        assert!(st.avaliar(&snapshot(Some(95.0), Some(95.0), 99.0), false, 1000).is_empty());
+        assert!(st.avaliar(&snapshot(Some(95.0), Some(95.0), 99.0), false, LimitesAlerta::default()).is_empty());
     }
 
     #[test]
     fn critico_alerta_uma_vez_por_episodio() {
         let mut st = AlertState::default();
         let quente = snapshot(Some(90.0), Some(60.0), 50.0);
-        let a = st.avaliar(&quente, true, 1000);
+        let a = st.avaliar(&quente, true, LimitesAlerta::default());
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].chave, "temp-cpu");
-        // Continua quente: anti-spam segura dentro do cooldown.
-        assert!(st.avaliar(&quente, true, 1000 + 60).is_empty());
-        // Cooldown passou e continua critico: lembra de novo.
-        assert_eq!(st.avaliar(&quente, true, 1000 + COOLDOWN_SECS).len(), 1);
-        // Normalizou (< 80): episodio zera; esquentar de novo alerta.
-        assert!(st.avaliar(&snapshot(Some(70.0), Some(60.0), 50.0), true, 5000).is_empty());
-        assert_eq!(st.avaliar(&quente, true, 5100).len(), 1);
+        // Continua quente: uma vez por episodio, sem repetir.
+        assert!(st.avaliar(&quente, true, LimitesAlerta::default()).is_empty());
+        assert!(st.avaliar(&quente, true, LimitesAlerta::default()).is_empty());
+        // Normalizou (< 80): episodio rearma; esquentar de novo alerta.
+        assert!(st.avaliar(&snapshot(Some(70.0), Some(60.0), 50.0), true, LimitesAlerta::default()).is_empty());
+        assert_eq!(st.avaliar(&quente, true, LimitesAlerta::default()).len(), 1);
     }
 
     #[test]
     fn zona_morta_nao_alerta_nem_zera() {
         let mut st = AlertState::default();
         // 82 C: nem critico nem normalizado.
-        assert!(st.avaliar(&snapshot(Some(82.0), None, 50.0), true, 1000).is_empty());
+        assert!(st.avaliar(&snapshot(Some(82.0), None, 50.0), true, LimitesAlerta::default()).is_empty());
     }
 
     #[test]
     fn disco_quase_cheio_alerta() {
         let mut st = AlertState::default();
-        let a = st.avaliar(&snapshot(Some(50.0), Some(50.0), 95.0), true, 1000);
+        let a = st.avaliar(&snapshot(Some(50.0), Some(50.0), 95.0), true, LimitesAlerta::default());
         assert_eq!(a.len(), 1);
         assert!(a[0].mensagem.contains("95%"));
-        assert!(st.avaliar(&snapshot(Some(50.0), Some(50.0), 95.0), true, 1100).is_empty());
+        assert!(st.avaliar(&snapshot(Some(50.0), Some(50.0), 95.0), true, LimitesAlerta::default()).is_empty());
+    }
+
+    #[test]
+    fn vram_no_talo_e_limites_editaveis() {
+        let mut st = AlertState::default();
+        let mut snap = snapshot(Some(50.0), Some(50.0), 50.0);
+        snap.gpu.as_mut().unwrap().vram_total_bytes = Some(16_000_000_000);
+        snap.gpu.as_mut().unwrap().vram_used_bytes = Some(15_600_000_000); // 97,5%
+        let a = st.avaliar(&snap, true, LimitesAlerta::default());
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].chave, "vram");
+        assert!(a[0].mensagem.contains("98%") || a[0].mensagem.contains("97%"), "{}", a[0].mensagem);
+        // Limite mais alto que o uso: nao alerta (limite manda).
+        let mut st2 = AlertState::default();
+        let lim = LimitesAlerta { temp_c: 100.0, vram_percent: 99.0, disco_percent: 99.0 };
+        assert!(st2.avaliar(&snap, true, lim).is_empty());
+        // Sem VRAM medida: nada inventado.
+        let mut st3 = AlertState::default();
+        assert!(st3.avaliar(&snapshot(Some(50.0), Some(50.0), 50.0), true, LimitesAlerta::default()).is_empty());
     }
 
     #[test]

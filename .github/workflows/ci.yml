@@ -52,3 +52,6 @@ jobs:
         run: node tests/atividade.test.js
       - name: Testes do lote 1.7.0
         run: node tests/lote-1.7.0.test.js
+
+      - name: Testes do lote 1.8.0
+        run: node tests/lote-1.8.0.test.js

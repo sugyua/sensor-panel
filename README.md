@@ -16,6 +16,29 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.8.0 — conta de luz em gráfico, comparativo, alertas
+
+- **Gráfico da conta de luz**: barrinhas dos últimos 7 dias nas
+  Configurações e na página do celular, com total do mês do
+  calendário e média por dia (só dos dias com registro). Dia sem
+  registro aparece como barra vazia com `--` — nunca zero
+  inventado.
+- **Comparativo de sessões**: o resumo ao fechar o jogo e a
+  página do celular mostram "hoje vs sua média" do mesmo jogo
+  (FPS médio, 1% low, GPU máx e custo), com o número de sessões
+  da média; com menos de 2 sessões anteriores, diz que falta
+  sessão em vez de fingir média. **Exportar sessões** em JSON ou
+  CSV: botões nas Configurações (pasta `exportacoes/`) e download
+  autenticado na página do celular.
+- **Alertas no celular completos**: temperatura crítica, VRAM no
+  talo e disco enchendo, via ntfy, com **limites editáveis** nas
+  Configurações e na página pareada (padrões 85 °C / 95% / 92%),
+  botão "Enviar teste" nos dois lugares e anti-spam: uma vez por
+  episódio, só rearma depois que a condição normaliza. Desligado
+  por padrão; assinar continua pelo QR na telinha (o tópico nunca
+  sai para o celular). Salvar configurações não derruba mais o
+  servidor do celular se nada dele mudou — o pareamento segue.
+
 ## Novidades da 1.7.0 — espera agora, celular com QR+PIN, clima completo
 
 - **Entrar em espera agora**: botão nas Configurações, atalho

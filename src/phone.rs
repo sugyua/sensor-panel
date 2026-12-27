@@ -15,6 +15,8 @@
 //!   GET  /api         JSON do snapshot (401 sem sessao)
 //!   GET  /api/controle estado seguro do controle (1.4.0 item 9)
 //!   GET  /api/resumo  ultima sessao + historico (1.4.0 item 9)
+//!   GET  /api/energia grafico da conta de luz (1.8.0 item 4)
+//!   GET  /api/exportar.json|.csv sessoes (1.8.0 item 5)
 //!   POST /api/acao    acao da LISTA BRANCA (1.4.0 item 9)
 //!   GET  /sair        encerra a sessao
 //!
@@ -50,7 +52,19 @@ pub enum AcaoCelular {
     DescansoMinutos(u32),
     /// 1.7.0: animacoes fluidas ligadas/desligadas.
     Animacoes(bool),
+    /// 1.8.0: alertas no celular (ntfy) pela pagina pareada.
+    /// Ligar gera o topico no PC; assinar continua pelo QR na
+    /// telinha (o topico nunca sai para o celular).
+    AlertaLigado(bool),
+    AlertaTemp(f64),
+    AlertaVram(f64),
+    AlertaDisco(f64),
+    AlertaTeste,
 }
+
+/// Conteudo de download autenticado (exportar sessoes, 1.8.0):
+/// recebe "json" ou "csv" e devolve o corpo do arquivo.
+pub type ExportProvider = std::sync::Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// Executa a acao no painel e devolve o JSON de estado seguro
 /// (modo/layout/tema/versao; nunca senha nem topico ntfy).
@@ -80,6 +94,24 @@ pub fn parse_acao(body: &str) -> Option<AcaoCelular> {
             .map(AcaoCelular::DescansoMinutos),
         ("animacoes", "ligar") => Some(AcaoCelular::Animacoes(true)),
         ("animacoes", "desligar") => Some(AcaoCelular::Animacoes(false)),
+        ("alerta", "ligar") => Some(AcaoCelular::AlertaLigado(true)),
+        ("alerta", "desligar") => Some(AcaoCelular::AlertaLigado(false)),
+        ("alerta_temp", v) => v
+            .parse::<f64>()
+            .ok()
+            .filter(|t| (50.0..=110.0).contains(t))
+            .map(AcaoCelular::AlertaTemp),
+        ("alerta_vram", v) => v
+            .parse::<f64>()
+            .ok()
+            .filter(|t| (50.0..=100.0).contains(t))
+            .map(AcaoCelular::AlertaVram),
+        ("alerta_disco", v) => v
+            .parse::<f64>()
+            .ok()
+            .filter(|t| (50.0..=100.0).contains(t))
+            .map(AcaoCelular::AlertaDisco),
+        ("alerta_teste", _) => Some(AcaoCelular::AlertaTeste),
         _ => None,
     }
 }
@@ -107,6 +139,8 @@ impl PhoneServer {
         provider: SnapshotProvider,
         controle: SnapshotProvider,
         resumo: SnapshotProvider,
+        energia: SnapshotProvider,
+        exportar: ExportProvider,
         acao: AcaoProvider,
         sessoes_path: Option<PathBuf>,
     ) -> Result<PhoneServer, String> {
@@ -126,7 +160,8 @@ impl PhoneServer {
                     let sessoes_path_thread = sessoes_path.clone();
                     let join = std::thread::spawn(move || {
                         serve(
-                            listener, password, tarifa_kwh, provider, controle, resumo, acao,
+                            listener, password, tarifa_kwh, provider, controle, resumo,
+                            energia, exportar, acao,
                             stop_thread, sessions_thread, sessoes_path_thread,
                         )
                     });
@@ -363,7 +398,7 @@ h1{{font-size:20px;margin:0 0 4px}}.sub{{color:#8b96ab;font-size:13px;margin-bot
 .card{{background:#151a24;border:1px solid #232b3a;border-radius:12px;padding:14px}}\
 .k{{color:#8b96ab;font-size:11px;letter-spacing:.12em;text-transform:uppercase}}\
 .v{{font-size:28px;font-weight:800;margin-top:4px}}.v small{{font-size:14px;color:#8b96ab}}\
-a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ctl button,.ctl select{{padding:10px 12px;border-radius:8px;border:1px solid #2c3648;background:#0d1017;color:#e8edf5;font-size:15px}}.ctl button{{background:#2563eb;border:0;font-weight:700}}#controle-status{{color:#8b96ab;font-size:13px;margin-top:10px}}#resumo{{white-space:pre-line;font-size:15px;line-height:1.5;margin-top:6px}}</style></head><body><h1>Sensor Panel</h1>\
+a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ctl button,.ctl select{{padding:10px 12px;border-radius:8px;border:1px solid #2c3648;background:#0d1017;color:#e8edf5;font-size:15px}}.ctl button{{background:#2563eb;border:0;font-weight:700}}#controle-status{{color:#8b96ab;font-size:13px;margin-top:10px}}.barras{{display:flex;align-items:flex-end;gap:6px;height:90px;margin-top:12px}}.barra{{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}}.barra i{{display:block;width:100%;min-height:2px;background:#2563eb;border-radius:4px 4px 0 0}}.barra.vazia i{{background:#232b3a}}.barra span{{color:#8b96ab;font-size:11px}}.barra b{{font-size:11px}}#energia-resumo,#alerta-status{{color:#8b96ab;font-size:13px;margin-top:10px;line-height:1.5}}#resumo{{white-space:pre-line;font-size:15px;line-height:1.5;margin-top:6px}}</style></head><body><h1>Sensor Panel</h1>\
 <div class='sub' id='sub'>atualizando a cada 2s · <a href='/sair'>sair</a></div>\
 <div class='grid'>\
 <div class='card'><div class='k'>GPU</div><div class='v' id='gpu'>--</div></div>\
@@ -371,8 +406,8 @@ a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ct
 <div class='card'><div class='k'>FPS</div><div class='v' id='fps'>--</div></div>\
 <div class='card'><div class='k'>Memória</div><div class='v' id='ram'>--</div></div>\
 <div class='card'><div class='k'>Consumo (soma parcial)</div><div class='v' id='w'>--</div></div>\
-<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-espera' type='button'>Entrar em espera agora</button><button id='btn-acordar' type='button'>Acordar</button><select id='sel-minutos' aria-label='Minutos até a espera'><option value='1'>Espera após 1 min</option><option value='3'>Espera após 3 min</option><option value='5'>Espera após 5 min</option><option value='10'>Espera após 10 min</option><option value='15'>Espera após 15 min</option><option value='30'>Espera após 30 min</option></select><button id='btn-anim' type='button'>Animações</button><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
-<p style='color:#8b96ab;font-size:13px;margin-top:16px'>Para virar atalho: no Safari, Compartilhar → Adicionar à Tela de Início. Só funciona no mesmo Wi-Fi de casa.</p></div><script>const tarifa={tarifa_kwh};\
+<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-espera' type='button'>Entrar em espera agora</button><button id='btn-acordar' type='button'>Acordar</button><select id='sel-minutos' aria-label='Minutos até a espera'><option value='1'>Espera após 1 min</option><option value='3'>Espera após 3 min</option><option value='5'>Espera após 5 min</option><option value='10'>Espera após 10 min</option><option value='15'>Espera após 15 min</option><option value='30'>Espera após 30 min</option></select><button id='btn-anim' type='button'>Animações</button><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Conta de luz — últimos 7 dias</div><div class='barras' id='energia-barras'></div><div id='energia-resumo'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Alertas no celular (ntfy)</div><div class='ctl'><button id='btn-alerta' type='button'>Alertas</button><select id='sel-alerta-temp' aria-label='Temperatura crítica'><option value='80'>Temp. crítica 80°C</option><option value='85'>Temp. crítica 85°C</option><option value='90'>Temp. crítica 90°C</option><option value='95'>Temp. crítica 95°C</option></select><select id='sel-alerta-vram' aria-label='VRAM no talo'><option value='90'>VRAM a partir de 90%</option><option value='95'>VRAM a partir de 95%</option><option value='97'>VRAM a partir de 97%</option><option value='99'>VRAM a partir de 99%</option></select><select id='sel-alerta-disco' aria-label='Disco enchendo'><option value='85'>Disco a partir de 85%</option><option value='90'>Disco a partir de 90%</option><option value='92'>Disco a partir de 92%</option><option value='95'>Disco a partir de 95%</option></select><button id='btn-alerta-teste' type='button'>Enviar teste</button></div><div id='alerta-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
+<div class='ctl'><a href='/api/exportar.json'><button type='button'>Exportar sessões (JSON)</button></a><a href='/api/exportar.csv'><button type='button'>Exportar sessões (CSV)</button></a></div><p style='color:#8b96ab;font-size:13px;margin-top:16px'>Para virar atalho: no Safari, Compartilhar → Adicionar à Tela de Início. Só funciona no mesmo Wi-Fi de casa.</p></div><script>const tarifa={tarifa_kwh};\
 const n=(v,d=0)=>v==null?'--':Number(v).toLocaleString('pt-BR',{{minimumFractionDigits:d,maximumFractionDigits:d}});\
 async function tick(){{try{{const r=await fetch('/api');if(r.status===401){{location.reload();return;}}\
 const s=await r.json();const g=s.gpu||{{}};\
@@ -383,7 +418,7 @@ ram.innerHTML=n(s.ram_used_percent)+'% <small>'+n(s.ram_used_gib,1)+' GB</small>
 w.innerHTML=s.power_pc_w==null?'--':n(s.power_pc_w)+' W <small>R$ '+n(s.power_pc_w/1000*tarifa,2)+'/h</small>';\
 ping.innerHTML=s.ping_ms==null?'--':n(s.ping_ms)+' <small>ms</small>';\
 sub.firstChild.textContent='atualizado '+new Date().toLocaleTimeString('pt-BR')+' · ';\
-}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;if(c.descanso_minutos)el('sel-minutos').value=String(c.descanso_minutos);el('btn-anim').textContent=c.animacoes_fluidas?'Animações: ligadas':'Animações: desligadas';el('btn-anim').dataset.valor=c.animacoes_fluidas?'desligar':'ligar';el('btn-espera').textContent=c.espera_forcada?'Em espera (toque em Acordar)':'Entrar em espera agora';el('controle-status').textContent=(c.aviso_espera?c.aviso_espera+' · ':'')+(c.espera_forcada?'Painel em espera agora. · ':'')+'Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-espera').addEventListener('click',()=>acao('espera_agora',''));el('btn-acordar').addEventListener('click',()=>acao('acordar',''));el('sel-minutos').addEventListener('change',e=>acao('descanso_minutos',e.target.value));el('btn-anim').addEventListener('click',()=>acao('animacoes',el('btn-anim').dataset.valor));el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}carregarControle();carregarResumo();</script></body></html>"
+}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;if(c.descanso_minutos)el('sel-minutos').value=String(c.descanso_minutos);el('btn-anim').textContent=c.animacoes_fluidas?'Animações: ligadas':'Animações: desligadas';el('btn-anim').dataset.valor=c.animacoes_fluidas?'desligar':'ligar';el('btn-espera').textContent=c.espera_forcada?'Em espera (toque em Acordar)':'Entrar em espera agora';el('btn-alerta').textContent=c.alerta_ligado?'Alertas: ligados':'Alertas: desligados';el('btn-alerta').dataset.valor=c.alerta_ligado?'desligar':'ligar';if(c.alerta_temp_c)el('sel-alerta-temp').value=String(Math.round(c.alerta_temp_c));if(c.alerta_vram_percent)el('sel-alerta-vram').value=String(Math.round(c.alerta_vram_percent));if(c.alerta_disco_percent)el('sel-alerta-disco').value=String(Math.round(c.alerta_disco_percent));el('alerta-status').textContent=c.alerta_status||(c.alerta_ligado?'Ligados. Assine pelo QR nas Configurações do painel (app ntfy) para receber.':'Desligados. Ligue aqui e assine pelo QR nas Configurações do painel.');el('controle-status').textContent=(c.aviso_espera?c.aviso_espera+' · ':'')+(c.espera_forcada?'Painel em espera agora. · ':'')+'Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-espera').addEventListener('click',()=>acao('espera_agora',''));el('btn-acordar').addEventListener('click',()=>acao('acordar',''));el('sel-minutos').addEventListener('change',e=>acao('descanso_minutos',e.target.value));el('btn-anim').addEventListener('click',()=>acao('animacoes',el('btn-anim').dataset.valor));el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-alerta').addEventListener('click',()=>acao('alerta',el('btn-alerta').dataset.valor));el('sel-alerta-temp').addEventListener('change',e=>acao('alerta_temp',e.target.value));el('sel-alerta-vram').addEventListener('change',e=>acao('alerta_vram',e.target.value));el('sel-alerta-disco').addEventListener('change',e=>acao('alerta_disco',e.target.value));el('btn-alerta-teste').addEventListener('click',()=>acao('alerta_teste',''));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(u.hist_media_fps_medio!=null)linhas.push('Hoje vs sua média ('+u.hist_sessoes_anteriores+' sessões): FPS '+n(u.fps_medio)+' vs '+n(u.hist_media_fps_medio)+' · 1% low '+n(u.one_percent_low)+' vs '+n(u.hist_media_one_percent_low)+' · GPU máx '+n(u.gpu_temp_max_c)+'°C vs '+n(u.hist_media_gpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)+' vs R$ '+n(u.hist_media_custo_rs,2));else if(u.hist_primeira_sessao)linhas.push('Primeira sessão registrada deste jogo.');else if(u.hist_sessoes_anteriores!=null)linhas.push('Comparativo: faltam sessões deste jogo para a média (precisa de 2 anteriores; tem '+u.hist_sessoes_anteriores+').');if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}async function carregarEnergia(){{try{{const r=await fetch('/api/energia');if(!r.ok)return;const e=await r.json();const dias=e.ultimos_7_dias||[];const max=Math.max(0.001,...dias.map(d=>d.kwh||0));el('energia-barras').innerHTML=dias.map(d=>{{const rot=d.data.slice(8,10)+'/'+d.data.slice(5,7);if(d.kwh==null)return '<div class=\'barra vazia\'><b>--</b><i style=\'height:2px\'></i><span>'+rot+'</span></div>';const h=Math.max(3,Math.round(d.kwh/max*62));return '<div class=\'barra\'><b>R$ '+n(d.kwh*tarifa,2)+'</b><i style=\'height:'+h+'px\'></i><span>'+rot+'</span></div>';}}).join('');el('energia-resumo').textContent='Mês até aqui: '+n(e.mes_calendario_kwh,2)+' kWh · R$ '+n((e.mes_calendario_kwh||0)*tarifa,2)+(e.mes_media_dia_kwh!=null?' · média R$ '+n(e.mes_media_dia_kwh*tarifa,2)+'/dia ('+e.mes_dias_com_dado+' dia(s) com registro)':' · sem dia com registro no mês')+'. Dia sem barra = sem registro, não é zero medido.';}}catch(e){{}}}}carregarControle();carregarResumo();carregarEnergia();</script></body></html>"
     )
 }
 
@@ -394,6 +429,8 @@ fn handle(
     provider: &SnapshotProvider,
     controle: &SnapshotProvider,
     resumo: &SnapshotProvider,
+    energia: &SnapshotProvider,
+    exportar: &ExportProvider,
     acao: &AcaoProvider,
     sessions: &Arc<Mutex<HashMap<String, u64>>>,
     sessoes_path: Option<&std::path::Path>,
@@ -538,6 +575,31 @@ fn handle(
                 respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
             }
         }
+        ("GET", "/api/energia") => {
+            if authed {
+                respond(&mut stream, "200 OK", "application/json; charset=utf-8", &energia(), "");
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
+        // Exportar sessoes (1.8.0): download so com sessao pareada.
+        ("GET", "/api/exportar.json") | ("GET", "/api/exportar.csv") => {
+            if authed {
+                let csv = path.ends_with(".csv");
+                let corpo = exportar(if csv { "csv" } else { "json" });
+                let tipo = if csv { "text/csv; charset=utf-8" } else { "application/json; charset=utf-8" };
+                let nome = if csv { "sensor-panel-sessoes.csv" } else { "sensor-panel-sessoes.json" };
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    tipo,
+                    &corpo,
+                    &format!("Content-Disposition: attachment; filename=\"{nome}\"\r\n"),
+                );
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
         ("POST", "/api/acao") => {
             if !authed {
                 respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
@@ -575,6 +637,8 @@ fn serve(
     provider: SnapshotProvider,
     controle: SnapshotProvider,
     resumo: SnapshotProvider,
+    energia: SnapshotProvider,
+    exportar: ExportProvider,
     acao: AcaoProvider,
     stop: Arc<AtomicBool>,
     sessions: Arc<Mutex<HashMap<String, u64>>>,
@@ -588,6 +652,8 @@ fn serve(
                 let provider = provider.clone();
                 let controle = controle.clone();
                 let resumo = resumo.clone();
+                let energia = energia.clone();
+                let exportar = exportar.clone();
                 let acao = acao.clone();
                 let sessions = sessions.clone();
                 let sessoes_path = sessoes_path.clone();
@@ -600,6 +666,8 @@ fn serve(
                         &provider,
                         &controle,
                         &resumo,
+                        &energia,
+                        &exportar,
                         &acao,
                         &sessions,
                         sessoes_path.as_deref(),
@@ -631,7 +699,7 @@ mod tests {
 
     fn providers_teste(
         acoes: Arc<Mutex<Vec<AcaoCelular>>>,
-    ) -> (SnapshotProvider, SnapshotProvider, SnapshotProvider, AcaoProvider) {
+    ) -> (SnapshotProvider, SnapshotProvider, SnapshotProvider, SnapshotProvider, ExportProvider, AcaoProvider) {
         let provider: SnapshotProvider = Arc::new(|| "{\"schema\":3}".to_string());
         let controle: SnapshotProvider = Arc::new(|| {
             "{\"modo_jogo\":true,\"layout\":\"3cartoes\",\"tema\":\"escuro\",\"versao\":\"1.4.0\",\"verificando_atualizacao\":false,\"atualizacao_disponivel\":null}"
@@ -644,7 +712,17 @@ mod tests {
             "{\"modo_jogo\":false,\"layout\":\"fps\",\"tema\":\"claro\",\"versao\":\"1.4.0\",\"verificando_atualizacao\":false,\"atualizacao_disponivel\":null}"
                 .to_string()
         });
-        (provider, controle, resumo, acao)
+        let energia: SnapshotProvider = Arc::new(|| {
+            "{\"ultimos_7_dias\":[{\"data\":\"2026-12-27\",\"kwh\":1.5}],\"mes_calendario_kwh\":3.0,\"mes_media_dia_kwh\":1.5,\"mes_dias_com_dado\":2}".to_string()
+        });
+        let exportar: ExportProvider = Arc::new(|formato| {
+            if formato == "csv" {
+                "jogo;fps_medio\njogo.exe;90.0\n".to_string()
+            } else {
+                "{\"sessoes\":[]}".to_string()
+            }
+        });
+        (provider, controle, resumo, energia, exportar, acao)
     }
 
     fn login(port: u16) -> String {
@@ -663,9 +741,9 @@ mod tests {
     #[test]
     fn servidor_exige_senha_e_serve_com_sessao() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, acao) = providers_teste(acoes);
+        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes);
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao, None,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -705,9 +783,9 @@ mod tests {
     #[test]
     fn sem_senha_nao_liga() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, acao) = providers_teste(acoes);
+        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes);
         assert!(PhoneServer::start(
-            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, acao, None
+            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, energia, exportar, acao, None
         )
         .is_err());
     }
@@ -742,6 +820,12 @@ mod tests {
             parse_acao("acao=animacoes&valor=desligar"),
             Some(AcaoCelular::Animacoes(false))
         );
+        // 1.8.0: alertas/limites/teste na lista branca.
+        assert_eq!(parse_acao("acao=alerta&valor=ligar"), Some(AcaoCelular::AlertaLigado(true)));
+        assert_eq!(parse_acao("acao=alerta_temp&valor=90"), Some(AcaoCelular::AlertaTemp(90.0)));
+        assert_eq!(parse_acao("acao=alerta_vram&valor=97"), Some(AcaoCelular::AlertaVram(97.0)));
+        assert_eq!(parse_acao("acao=alerta_disco&valor=95"), Some(AcaoCelular::AlertaDisco(95.0)));
+        assert_eq!(parse_acao("acao=alerta_teste"), Some(AcaoCelular::AlertaTeste));
         // Fora da lista branca: recusado, nunca repassado.
         for corpo in [
             "acao=layout&valor=banana",
@@ -754,6 +838,10 @@ mod tests {
             "acao=descanso_minutos&valor=999",
             "acao=descanso_minutos&valor=abc",
             "acao=animacoes&valor=talvez",
+            "acao=alerta&valor=talvez",
+            "acao=alerta_temp&valor=999",
+            "acao=alerta_vram&valor=10",
+            "acao=alerta_topico&valor=x",
             "valor=ligar",
             "",
         ] {
@@ -764,9 +852,9 @@ mod tests {
     #[test]
     fn controle_exige_sessao_e_nao_vaza_segredo() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao, None,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -807,6 +895,15 @@ mod tests {
         // Resumo com sessao; pagina do painel tem o controle.
         let r = http(port, &format!("GET /api/resumo HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
         assert!(r.contains("200") && r.contains("ultima_sessao"), "{r}");
+        // 1.8.0: energia e exportar exigem sessao; com sessao, baixam.
+        for caminho in ["/api/energia", "/api/exportar.json", "/api/exportar.csv"] {
+            let r = http(port, &format!("GET {caminho} HTTP/1.1\r\nHost: x\r\n\r\n"));
+            assert!(r.contains("401"), "{caminho}: {r}");
+            let r = http(port, &format!("GET {caminho} HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
+            assert!(r.contains("200"), "{caminho}: {r}");
+        }
+        let r = http(port, &format!("GET /api/exportar.csv HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
+        assert!(r.contains("Content-Disposition: attachment") && r.contains("jogo.exe"), "{r}");
         let r = http(port, &format!("GET / HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
         assert!(r.contains("Controle do painel") && r.contains("Verificar atualização"), "{r}");
         assert!(!r.contains("123456"), "senha nunca na pagina");
@@ -827,9 +924,9 @@ mod tests {
         let caminho = dir.join("celular-sessoes.json");
         let _ = std::fs::remove_file(&caminho);
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao,
             Some(caminho.clone()),
         )
         .unwrap();
@@ -841,9 +938,9 @@ mod tests {
         assert!(salvo.contains(&hash_token(&token)));
         server.stop();
         // Restart: mesma sessao continua valendo sem PIN de novo.
-        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao,
             Some(caminho.clone()),
         )
         .unwrap();

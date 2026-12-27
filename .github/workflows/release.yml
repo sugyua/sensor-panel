@@ -30,6 +30,7 @@ jobs:
           node tests/energia-total.test.js
           node tests/atividade.test.js
           node tests/lote-1.7.0.test.js
+          node tests/lote-1.8.0.test.js
 
       - name: Compilar
         run: |

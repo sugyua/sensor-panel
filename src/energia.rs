@@ -158,16 +158,83 @@ impl EnergyLog {
         log
     }
 
-    /// Resumo para a tela: kWh de hoje/semana/mes + desde quando conta.
-    /// O R$ quem calcula e a tela, com a tarifa da config.
+    /// Serie dos ultimos 7 dias (mais antigo primeiro). Dia sem
+    /// registro = None: a tela mostra a barra vazia/ausente, nunca
+    /// um zero inventado como se tivesse medido.
+    pub fn ultimos_7_dias(&self, hoje: (i64, u32, u32)) -> Vec<(String, Option<f64>)> {
+        let base = days_from_civil(hoje.0, hoje.1, hoje.2);
+        (0..7)
+            .rev()
+            .map(|atras| {
+                let (y, m, d) = civil_from_days(base - atras);
+                let chave = date_key(y, m, d);
+                let valor = self.dias.get(&chave).copied();
+                (chave, valor)
+            })
+            .collect()
+    }
+
+    /// Dias do mes calendario atual ate hoje, com o total do mes
+    /// e a media por dia COM registro (dia sem dado nao entra na
+    /// media nem vira zero medido).
+    pub fn mes_calendario(
+        &self,
+        hoje: (i64, u32, u32),
+    ) -> (Vec<(String, Option<f64>)>, f64, Option<f64>, usize) {
+        let mut dias = Vec::new();
+        let mut total = 0.0;
+        let mut com_dado = 0usize;
+        for d in 1..=hoje.2 {
+            let chave = date_key(hoje.0, hoje.1, d);
+            let valor = self.dias.get(&chave).copied();
+            if let Some(v) = valor {
+                total += v;
+                com_dado += 1;
+            }
+            dias.push((chave, valor));
+        }
+        let media = if com_dado > 0 {
+            Some(total / com_dado as f64)
+        } else {
+            None
+        };
+        (dias, total, media, com_dado)
+    }
+
+    fn serie_json(serie: &[(String, Option<f64>)]) -> String {
+        let itens: Vec<String> = serie
+            .iter()
+            .map(|(data, valor)| {
+                let v = valor
+                    .map(|x| format!("{x:.6}"))
+                    .unwrap_or_else(|| "null".into());
+                format!("{{\"data\":\"{data}\",\"kwh\":{v}}}")
+            })
+            .collect();
+        format!("[{}]", itens.join(","))
+    }
+
+    /// Resumo para a tela/celular: hoje/semana/mes (janelas de
+    /// sempre) + grafico 1.8.0 (ultimos 7 dias e mes calendario,
+    /// dia sem registro = null). O R$ quem calcula e a tela, com
+    /// a tarifa da config.
     pub fn summary_json(&self, hoje: (i64, u32, u32)) -> String {
+        let (dias_mes, total_mes, media_mes, dias_com_dado) = self.mes_calendario(hoje);
+        let media = media_mes
+            .map(|x| format!("{x:.6}"))
+            .unwrap_or_else(|| "null".into());
         format!(
-            "{{\"hoje_kwh\":{:.6},\"semana_kwh\":{:.6},\"mes_kwh\":{:.6},\"desde_unix\":{},\"formula_pc_desde_unix\":{}}}",
+            "{{\"hoje_kwh\":{:.6},\"semana_kwh\":{:.6},\"mes_kwh\":{:.6},\"desde_unix\":{},\"formula_pc_desde_unix\":{},\"ultimos_7_dias\":{},\"dias_mes\":{},\"mes_calendario_kwh\":{:.6},\"mes_media_dia_kwh\":{},\"mes_dias_com_dado\":{}}}",
             self.kwh_no_dia(hoje),
             self.kwh_ultimos_dias(hoje, 7),
             self.kwh_ultimos_dias(hoje, 30),
             self.desde_unix,
-            self.formula_pc_desde_unix
+            self.formula_pc_desde_unix,
+            Self::serie_json(&self.ultimos_7_dias(hoje)),
+            Self::serie_json(&dias_mes),
+            total_mes,
+            media,
+            dias_com_dado
         )
     }
 }
@@ -233,5 +300,31 @@ mod tests {
         assert!((back.kwh_no_dia((2026, 12, 25)) - log.kwh_no_dia((2026, 12, 25))).abs() < 1e-6);
         assert_eq!(EnergyLog::parse("nada a ver"), EnergyLog::default());
         assert_eq!(EnergyLog::parse(""), EnergyLog::default());
+    }
+
+    #[test]
+    fn grafico_7_dias_e_mes_sem_inventar_dia() {
+        let mut log = EnergyLog::default();
+        log.dias.insert("2026-12-01".into(), 2.0);
+        log.dias.insert("2026-12-25".into(), 1.0);
+        log.dias.insert("2026-12-27".into(), 3.0);
+        let serie = log.ultimos_7_dias((2026, 12, 27));
+        assert_eq!(serie.len(), 7);
+        assert_eq!(serie[0], ("2026-12-21".into(), None));
+        assert_eq!(serie[4], ("2026-12-25".into(), Some(1.0)));
+        assert_eq!(serie[6], ("2026-12-27".into(), Some(3.0)));
+        let (dias_mes, total, media, com_dado) = log.mes_calendario((2026, 12, 27));
+        assert_eq!(dias_mes.len(), 27);
+        assert_eq!(total, 6.0);
+        assert_eq!(com_dado, 3);
+        assert_eq!(media, Some(2.0)); // media dos dias com registro
+        let j = log.summary_json((2026, 12, 27));
+        assert!(j.contains("\"ultimos_7_dias\""), "{j}");
+        assert!(j.contains("{\"data\":\"2026-12-21\",\"kwh\":null}"), "{j}");
+        assert!(j.contains("\"mes_calendario_kwh\":6.000000"), "{j}");
+        assert!(j.contains("\"mes_media_dia_kwh\":2.000000"), "{j}");
+        // Mes sem nenhum registro: media null, nao zero inventado.
+        let (_, total0, media0, com0) = EnergyLog::default().mes_calendario((2026, 12, 27));
+        assert_eq!((total0, media0, com0), (0.0, None, 0));
     }
 }

@@ -29,6 +29,9 @@
 //! celular), fundacao do celular (QR + PIN de 6 digitos na
 //! telinha, sessao lembrada 30 dias, revogavel), clima completo
 //! na espera e animacao adaptativa com a GPU saturada.
+//! 1.8.0: grafico da conta de luz (7 dias + mes) no painel e no
+//! celular, comparativo de sessoes (hoje vs media) + exportar
+//! JSON/CSV, alertas ntfy com limites editaveis e VRAM.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -37,7 +40,9 @@ use sensor_core::atualizacao::{self, ReleaseInfo};
 use sensor_core::collector::Collector;
 use sensor_core::energia::EnergyLog;
 use sensor_core::clima::{self, ClimaCache};
-use sensor_core::phone::{lan_ip, AcaoCelular, AcaoProvider, PhoneServer, SnapshotProvider};
+use sensor_core::phone::{
+    lan_ip, AcaoCelular, AcaoProvider, ExportProvider, PhoneServer, SnapshotProvider,
+};
 use sensor_core::{
     format_config, json_escape, parse_config, snapshot_to_json, Config, EstadoEspera, Records,
 };
@@ -101,6 +106,9 @@ struct AppState {
     atividade: sensor_core::atividade::AtividadeCompartilhada,
     /// Espera manual (1.7.0): botao/atalho/celular compartilham.
     espera: Arc<Mutex<EstadoEspera>>,
+    /// Ultimo recado dos alertas (1.8.0) para a pagina do celular
+    /// mostrar (ex.: resultado do teste). Nunca leva o topico.
+    alerta_status: Arc<Mutex<Option<String>>>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -268,6 +276,7 @@ fn controle_estado_json(
     config: &Config,
     update: &UpdateState,
     espera: &EstadoEspera,
+    alerta_status: Option<&str>,
 ) -> String {
     let disponivel = match &update.disponivel {
         Some(r) => format!("\"{}\"", json_escape(&r.versao)),
@@ -277,8 +286,12 @@ fn controle_estado_json(
         Some(a) => format!("\"{}\"", json_escape(a)),
         None => "null".into(),
     };
+    let alerta_status_json = match alerta_status {
+        Some(a) => format!("\"{}\"", json_escape(a)),
+        None => "null".into(),
+    };
     format!(
-        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{}}}",
+        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{},\"alerta_ligado\":{},\"alerta_temp_c\":{},\"alerta_vram_percent\":{},\"alerta_disco_percent\":{},\"alerta_status\":{}}}",
         config.modo_jogo,
         json_escape(&config.modo_jogo_layout),
         json_escape(&config.tema),
@@ -289,25 +302,79 @@ fn controle_estado_json(
         aviso,
         config.descanso_minutos,
         config.animacoes_fluidas,
+        config.alerta_celular_ligado,
+        config.alerta_temp_c,
+        config.alerta_vram_percent,
+        config.alerta_disco_percent,
+        alerta_status_json,
     )
 }
 
 /// Resumo para o celular: ultima-sessao.json + historico-jogos.json
 /// como estao no disco (sem arquivo = null honesto, sem inventar).
 fn resumo_celular_json() -> String {
-    let ler = |nome: &str| -> String {
-        match std::fs::read_to_string(exe_dir().join(nome)) {
-            Ok(texto) if texto.trim_start().starts_with('{') && texto.len() < 1_000_000 => {
-                texto.trim().to_string()
-            }
-            _ => "null".into(),
-        }
-    };
+    // 1.8.0: ultima sessao enriquecida com o comparativo (hoje
+    // vs media) calculado do historico real; sem arquivo, null.
+    let historico = std::fs::read_to_string(exe_dir().join("historico-jogos.json"))
+        .map(|t| sensor_core::sessao::HistoricoJogos::parse(&t))
+        .unwrap_or_default();
+    let ultima = std::fs::read_to_string(exe_dir().join("ultima-sessao.json"))
+        .ok()
+        .and_then(|t| sensor_core::sessao::ResumoSessao::parse(&t))
+        .map(|mut r| {
+            historico.comparativo_para(&mut r);
+            r.to_json()
+        })
+        .unwrap_or_else(|| "null".into());
     format!(
         "{{\"ultima_sessao\":{},\"historico\":{}}}",
-        ler("ultima-sessao.json"),
-        ler("historico-jogos.json")
+        ultima,
+        historico.to_json()
     )
+}
+
+/// Energia para o celular (1.8.0): le o consumo.json como esta
+/// no disco e devolve o resumo com o grafico (7 dias + mes).
+/// Sem arquivo = log vazio honesto (barras ausentes).
+fn energia_celular_json() -> String {
+    let log = std::fs::read_to_string(exe_dir().join("consumo.json"))
+        .map(|t| EnergyLog::parse(&t))
+        .unwrap_or_default();
+    log.summary_json(sensor_core::win::local_date())
+}
+
+/// Exportar sessoes (1.8.0) para o download autenticado do
+/// celular: JSON do historico ou CSV, direto dos arquivos.
+fn exportar_sessoes(formato: &str) -> String {
+    let historico = std::fs::read_to_string(exe_dir().join("historico-jogos.json"))
+        .map(|t| sensor_core::sessao::HistoricoJogos::parse(&t))
+        .unwrap_or_default();
+    if formato == "csv" {
+        historico.to_csv()
+    } else {
+        historico.to_json()
+    }
+}
+
+/// Exportar pelo painel (1.8.0): grava JSON/CSV em
+/// exportacoes/ ao lado do exe e devolve o caminho para a tela.
+#[tauri::command]
+fn exportar_historico(formato: String) -> String {
+    let csv = formato == "csv";
+    let pasta = exe_dir().join("exportacoes");
+    if std::fs::create_dir_all(&pasta).is_err() {
+        return "Não deu para criar a pasta exportacoes/.".into();
+    }
+    let nome = if csv {
+        "sensor-panel-sessoes.csv"
+    } else {
+        "sensor-panel-sessoes.json"
+    };
+    let caminho = pasta.join(nome);
+    match std::fs::write(&caminho, exportar_sessoes(if csv { "csv" } else { "json" })) {
+        Ok(()) => format!("Exportado para {}", caminho.display()),
+        Err(e) => format!("Não exportou: {e}"),
+    }
 }
 
 fn clima_path() -> PathBuf {
@@ -376,17 +443,22 @@ fn sync_phone(state: &AppState) {
     let config_controle = state.config.clone();
     let update_controle = state.update.clone();
     let espera_controle = state.espera.clone();
+    let alerta_status_controle = state.alerta_status.clone();
     let controle: SnapshotProvider = Arc::new(move || {
         controle_estado_json(
             &config_controle.lock().unwrap(),
             &update_controle.lock().unwrap(),
             &espera_controle.lock().unwrap(),
+            alerta_status_controle.lock().unwrap().as_deref(),
         )
     });
     let resumo: SnapshotProvider = Arc::new(resumo_celular_json);
+    let energia: SnapshotProvider = Arc::new(energia_celular_json);
+    let exportar: ExportProvider = Arc::new(exportar_sessoes);
     let config_acao = state.config.clone();
     let update_acao = state.update.clone();
     let espera_acao = state.espera.clone();
+    let alerta_status_acao = state.alerta_status.clone();
     let acao: AcaoProvider = Arc::new(move |acao: AcaoCelular| {
         match acao {
             AcaoCelular::VerificarAtualizacao => {
@@ -401,6 +473,28 @@ fn sync_phone(state: &AppState) {
             AcaoCelular::Acordar => {
                 espera_acao.lock().unwrap().acordar();
             }
+            AcaoCelular::AlertaTeste => {
+                // Teste pelo celular pareado: so com alerta ligado;
+                // o resultado volta no estado (sem topico).
+                let (ligado, topico) = {
+                    let c = config_acao.lock().unwrap();
+                    (c.alerta_celular_ligado, c.alerta_topico.clone())
+                };
+                let recado = if !ligado || topico.is_empty() {
+                    "Alertas desligados: ligue aqui e assine pelo QR na telinha.".to_string()
+                } else {
+                    let teste = alerta::Alerta {
+                        chave: "teste".into(),
+                        titulo: "Sensor Panel: teste".into(),
+                        mensagem: "Alerta de teste do Sensor Panel. Se chegou, está tudo certo.".into(),
+                    };
+                    match alerta::enviar(&topico, &teste) {
+                        Ok(()) => "Teste enviado. Confira a notificação no celular.".to_string(),
+                        Err(e) => format!("Não enviou: {e}"),
+                    }
+                };
+                *alerta_status_acao.lock().unwrap() = Some(recado);
+            }
             outra => {
                 let mut c = config_acao.lock().unwrap();
                 match outra {
@@ -412,7 +506,16 @@ fn sync_phone(state: &AppState) {
                         c.descanso = true;
                     }
                     AcaoCelular::Animacoes(ligar) => c.animacoes_fluidas = ligar,
-                    _ => unreachable!(),
+                    AcaoCelular::AlertaLigado(ligar) => {
+                        c.alerta_celular_ligado = ligar;
+                        if ligar && c.alerta_topico.is_empty() {
+                            c.alerta_topico = alerta::gerar_topico();
+                        }
+                    }
+                    AcaoCelular::AlertaTemp(v) => c.alerta_temp_c = v,
+                    AcaoCelular::AlertaVram(v) => c.alerta_vram_percent = v,
+                    AcaoCelular::AlertaDisco(v) => c.alerta_disco_percent = v,
+                    _ => {}
                 }
                 save_config_file(&c);
             }
@@ -421,6 +524,7 @@ fn sync_phone(state: &AppState) {
             &config_acao.lock().unwrap(),
             &update_acao.lock().unwrap(),
             &espera_acao.lock().unwrap(),
+            alerta_status_acao.lock().unwrap().as_deref(),
         )
     });
     match PhoneServer::start(
@@ -431,6 +535,8 @@ fn sync_phone(state: &AppState) {
         provider,
         controle,
         resumo,
+        energia,
+        exportar,
         acao,
         Some(exe_dir().join("celular-sessoes.json")),
     ) {
@@ -507,11 +613,18 @@ fn save_config(state: tauri::State<'_, AppState>, text: String) -> String {
     if novo.alerta_celular_ligado && novo.alerta_topico.is_empty() {
         novo.alerta_topico = alerta::gerar_topico();
     }
-    let ping_mudou = {
+    let (ping_mudou, celular_mudou) = {
         let mut atual = state.config.lock().unwrap();
-        let mudou = atual.ping_host != novo.ping_host;
+        let ping = atual.ping_host != novo.ping_host;
+        // 1.8.0: so reinicia o servidor do celular se algo dele
+        // mudou de verdade — salvar limite de alerta etc. nao pode
+        // derrubar o pareamento/sessao em andamento.
+        let celular = atual.celular_ligado != novo.celular_ligado
+            || atual.celular_porta != novo.celular_porta
+            || atual.celular_senha != novo.celular_senha
+            || atual.tarifa_kwh != novo.tarifa_kwh;
         *atual = novo.clone();
-        mudou
+        (ping, celular)
     };
     save_config_file(&novo);
     if ping_mudou {
@@ -521,13 +634,15 @@ fn save_config(state: tauri::State<'_, AppState>, text: String) -> String {
             .unwrap()
             .send(Pedido::PingHost(novo.ping_host.clone()));
     }
-    // Senha/porta/tarifa mudaram com o servidor ligado: reinicia.
-    {
+    if celular_mudou {
         let mut phone = state.phone.lock().unwrap();
         if let Some(server) = phone.take() {
             server.stop();
         }
+        drop(phone);
     }
+    // sync_phone e no-op com o servidor ja no ar (nao derruba a
+    // sessao) e sobe de novo se ele tiver falhado antes.
     sync_phone(&state);
     phone_status_json(&state)
 }
@@ -1081,11 +1196,19 @@ fn main() {
                 // Alerta no celular: so com o recurso ligado e topico
                 // gerado; envio em thread propria para nao travar o
                 // coletor se a internet estiver lenta.
-                let (ligado, topico) = {
+                let (ligado, topico, limites) = {
                     let c = config_coletor.lock().unwrap();
-                    (c.alerta_celular_ligado && !c.alerta_topico.is_empty(), c.alerta_topico.clone())
+                    (
+                        c.alerta_celular_ligado && !c.alerta_topico.is_empty(),
+                        c.alerta_topico.clone(),
+                        alerta::LimitesAlerta {
+                            temp_c: c.alerta_temp_c,
+                            vram_percent: c.alerta_vram_percent,
+                            disco_percent: c.alerta_disco_percent,
+                        },
+                    )
                 };
-                for alerta in alertas.avaliar(snapshot, ligado, now) {
+                for alerta in alertas.avaliar(snapshot, ligado, limites) {
                     let topico = topico.clone();
                     std::thread::spawn(move || {
                         let _ = alerta::enviar(&topico, &alerta);
@@ -1209,6 +1332,7 @@ fn main() {
         ))),
         atividade,
         espera: Arc::new(Mutex::new(EstadoEspera::default())),
+        alerta_status: Arc::new(Mutex::new(None)),
     };
     iniciar_atalho_espera(state.config.clone(), state.espera.clone());
     // Clima (1.6.3): busca ao abrir e renova a cada 15 min em
@@ -1247,6 +1371,7 @@ fn main() {
             espera_acordar,
             alerta_qr,
             alerta_teste,
+            exportar_historico,
             update_status,
             update_check,
             update_apply,
@@ -1379,6 +1504,7 @@ mod tests {
             &c,
             &UpdateState::default(),
             &EstadoEspera::default(),
+            Some("Teste enviado."),
         );
         assert!(j.contains("\"modo_jogo\":true"), "{j}");
         assert!(j.contains("\"layout\":\"3cartoes\""), "{j}");
@@ -1389,6 +1515,11 @@ mod tests {
         assert!(j.contains("\"espera_forcada\":false"), "{j}");
         assert!(j.contains("\"descanso_minutos\":5"), "{j}");
         assert!(j.contains("\"animacoes_fluidas\":true"), "{j}");
+        // 1.8.0: limites/status do alerta vao, o topico nao.
+        assert!(j.contains("\"alerta_temp_c\":85"), "{j}");
+        assert!(j.contains("\"alerta_vram_percent\":95"), "{j}");
+        assert!(j.contains("\"alerta_disco_percent\":92"), "{j}");
+        assert!(j.contains("\"alerta_status\":\"Teste enviado.\""), "{j}");
     }
 
     #[test]

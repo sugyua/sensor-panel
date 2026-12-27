@@ -750,6 +750,12 @@ pub struct Config {
     pub alerta_celular_ligado: bool,
     /// Topico ntfy gerado no PC dele; segredo local, nunca no repo.
     pub alerta_topico: String,
+    /// 1.8.0: limites dos alertas no celular, editaveis no painel
+    /// e na pagina pareada. Temperatura critica (CPU/GPU), VRAM
+    /// no talo e disco enchendo, em % usado.
+    pub alerta_temp_c: f64,
+    pub alerta_vram_percent: f64,
+    pub alerta_disco_percent: f64,
     /// 1.3.0 item 5: layout do modo jogo: "3cartoes" (padrao, o de
     /// sempre), "fps" (so FPS/frame time gigante), "fps-gpu"
     /// (2 cartoes) ou "completo" (FPS/GPU/CPU/Memoria).
@@ -818,6 +824,9 @@ impl Default for Config {
             atualizacao_automatica: true,
             alerta_celular_ligado: false,
             alerta_topico: String::new(),
+            alerta_temp_c: 85.0,
+            alerta_vram_percent: 95.0,
+            alerta_disco_percent: 92.0,
             modo_jogo_layout: "3cartoes".into(),
             silenciar_aviso_temp_disco_e: false,
             // Padroes 1.4.0: noturno 23h-7h leve (25%) e pausado no
@@ -924,6 +933,15 @@ pub fn parse_config(text: &str) -> Config {
         alerta_topico: cfg_str(text, "alerta_topico")
             .filter(|t| t.len() <= 128 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
             .unwrap_or_default(),
+        alerta_temp_c: cfg_num(text, "alerta_temp_c")
+            .map(|v| v.clamp(50.0, 110.0))
+            .unwrap_or(d.alerta_temp_c),
+        alerta_vram_percent: cfg_num(text, "alerta_vram_percent")
+            .map(|v| v.clamp(50.0, 100.0))
+            .unwrap_or(d.alerta_vram_percent),
+        alerta_disco_percent: cfg_num(text, "alerta_disco_percent")
+            .map(|v| v.clamp(50.0, 100.0))
+            .unwrap_or(d.alerta_disco_percent),
         modo_jogo_layout: cfg_str(text, "modo_jogo_layout")
             .filter(|v| ["3cartoes", "fps", "fps-gpu", "completo"].contains(&v.as_str()))
             .unwrap_or_else(|| d.modo_jogo_layout.clone()),
@@ -990,7 +1008,7 @@ pub fn parse_config(text: &str) -> Config {
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"alerta_temp_c\": {},\n  \"alerta_vram_percent\": {},\n  \"alerta_disco_percent\": {},\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -1006,6 +1024,9 @@ pub fn format_config(c: &Config) -> String {
         c.atualizacao_automatica,
         c.alerta_celular_ligado,
         json_escape(&c.alerta_topico),
+        c.alerta_temp_c,
+        c.alerta_vram_percent,
+        c.alerta_disco_percent,
         json_escape(&c.modo_jogo_layout),
         c.silenciar_aviso_temp_disco_e,
         c.protecao_noturna,
@@ -1514,6 +1535,9 @@ mod tests {
             atualizacao_automatica: false,
             alerta_celular_ligado: true,
             alerta_topico: "sensor-panel-abc123".into(),
+            alerta_temp_c: 90.0,
+            alerta_vram_percent: 97.0,
+            alerta_disco_percent: 95.0,
             modo_jogo_layout: "completo".into(),
             silenciar_aviso_temp_disco_e: true,
             protecao_noturna: false,
@@ -1551,6 +1575,10 @@ mod tests {
         assert!(d.noturno_intensidade_percent == 25 && d.escurecer_parado);
         assert!(d.escurecer_parado_minutos == 5 && d.pixel_shift);
         assert!(d.descanso && d.descanso_minutos == 5);
+        // 1.8.0: limites de alerta padrao e clamp.
+        assert_eq!((d.alerta_temp_c, d.alerta_vram_percent, d.alerta_disco_percent), (85.0, 95.0, 92.0));
+        let lim = parse_config("{\"alerta_temp_c\": 999, \"alerta_vram_percent\": 1, \"alerta_disco_percent\": 88}");
+        assert_eq!((lim.alerta_temp_c, lim.alerta_vram_percent, lim.alerta_disco_percent), (110.0, 50.0, 88.0));
         // 1.5.0: animacoes fluidas ligadas por padrao; config
         // antiga sem o campo tambem liga (padrao), desligar persiste.
         assert!(d.animacoes_fluidas);

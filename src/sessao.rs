@@ -259,6 +259,11 @@ impl SessaoAtual {
             hist_sessoes_anteriores: None,
             hist_melhor_fps_medio: None,
             hist_melhor_one_percent_low: None,
+            hist_media_fps_medio: None,
+            hist_media_one_percent_low: None,
+            hist_media_gpu_temp_max_c: None,
+            hist_media_cpu_temp_max_c: None,
+            hist_media_custo_rs: None,
         })
     }
 }
@@ -300,12 +305,21 @@ pub struct ResumoSessao {
     pub hist_melhor_fps_medio: Option<f64>,
     /// Melhor 1% low das sessoes anteriores deste jogo.
     pub hist_melhor_one_percent_low: Option<f64>,
+    /// 1.8.0: media das sessoes anteriores do mesmo jogo ("hoje
+    /// vs sua media"). So com pelo menos 2 sessoes anteriores;
+    /// com menos, None e a tela diz que falta sessao, sem media
+    /// inventada. Cada media usa as sessoes que tem o dado.
+    pub hist_media_fps_medio: Option<f64>,
+    pub hist_media_one_percent_low: Option<f64>,
+    pub hist_media_gpu_temp_max_c: Option<f64>,
+    pub hist_media_cpu_temp_max_c: Option<f64>,
+    pub hist_media_custo_rs: Option<f64>,
 }
 
 impl ResumoSessao {
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"jogo\":\"{}\",\"inicio_unix\":{},\"fim_unix\":{},\"duracao_segundos\":{:.0},\"fps_medio\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"gpu_temp_max_c\":{},\"cpu_temp_max_c\":{},\"potencia_media_w\":{},\"custo_rs\":{},\"tarifa_kwh\":{},\"stutters\":{},\"frames_capturados\":{},\"fonte_frame_time\":\"{}\",\"nova\":{},\"hist_primeira_sessao\":{},\"hist_sessoes_anteriores\":{},\"hist_melhor_fps_medio\":{},\"hist_melhor_one_percent_low\":{}}}",
+            "{{\"jogo\":\"{}\",\"inicio_unix\":{},\"fim_unix\":{},\"duracao_segundos\":{:.0},\"fps_medio\":{},\"one_percent_low\":{},\"zero_one_percent_low\":{},\"gpu_temp_max_c\":{},\"cpu_temp_max_c\":{},\"potencia_media_w\":{},\"custo_rs\":{},\"tarifa_kwh\":{},\"stutters\":{},\"frames_capturados\":{},\"fonte_frame_time\":\"{}\",\"nova\":{},\"hist_primeira_sessao\":{},\"hist_sessoes_anteriores\":{},\"hist_melhor_fps_medio\":{},\"hist_melhor_one_percent_low\":{},\"hist_media_fps_medio\":{},\"hist_media_one_percent_low\":{},\"hist_media_gpu_temp_max_c\":{},\"hist_media_cpu_temp_max_c\":{},\"hist_media_custo_rs\":{}}}",
             json_escape(&self.jogo),
             self.inicio_unix,
             self.fim_unix,
@@ -331,6 +345,11 @@ impl ResumoSessao {
                 .unwrap_or_else(|| "null".into()),
             opt_f64(self.hist_melhor_fps_medio, 1),
             opt_f64(self.hist_melhor_one_percent_low, 1),
+            opt_f64(self.hist_media_fps_medio, 1),
+            opt_f64(self.hist_media_one_percent_low, 1),
+            opt_f64(self.hist_media_gpu_temp_max_c, 1),
+            opt_f64(self.hist_media_cpu_temp_max_c, 1),
+            opt_f64(self.hist_media_custo_rs, 4),
         )
     }
 
@@ -367,6 +386,11 @@ impl ResumoSessao {
                 .map(|v| v as u64),
             hist_melhor_fps_medio: cfg_num(text, "hist_melhor_fps_medio"),
             hist_melhor_one_percent_low: cfg_num(text, "hist_melhor_one_percent_low"),
+            hist_media_fps_medio: cfg_num(text, "hist_media_fps_medio"),
+            hist_media_one_percent_low: cfg_num(text, "hist_media_one_percent_low"),
+            hist_media_gpu_temp_max_c: cfg_num(text, "hist_media_gpu_temp_max_c"),
+            hist_media_cpu_temp_max_c: cfg_num(text, "hist_media_cpu_temp_max_c"),
+            hist_media_custo_rs: cfg_num(text, "hist_media_custo_rs"),
         })
     }
 }
@@ -392,11 +416,15 @@ impl HistoricoJogos {
     /// Preenche a comparacao do resumo com as sessoes ANTERIORES do
     /// mesmo jogo e guarda a sessao no historico (com os limites).
     /// A comparacao e honesta: primeira sessao nao compara com nada.
-    pub fn registrar(&mut self, resumo: &mut ResumoSessao) {
+    /// Preenche comparacao (melhor + media 1.8.0) a partir das
+    /// sessoes anteriores do mesmo jogo, sem guardar nada. Serve
+    /// ao registrar e a enriquecer um resumo vindo do arquivo.
+    /// A propria sessao (mesmo fim_unix) nao entra na media.
+    pub fn comparativo_para(&self, resumo: &mut ResumoSessao) {
         let anteriores: Vec<&ResumoSessao> = self
             .sessoes
             .iter()
-            .filter(|r| r.jogo == resumo.jogo)
+            .filter(|r| r.jogo == resumo.jogo && r.fim_unix != resumo.fim_unix)
             .collect();
         resumo.hist_sessoes_anteriores = Some(anteriores.len() as u64);
         resumo.hist_primeira_sessao = Some(anteriores.is_empty());
@@ -408,6 +436,29 @@ impl HistoricoJogos {
             .iter()
             .filter_map(|r| r.one_percent_low)
             .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+        // Media so com 2+ sessoes anteriores: com 0 ou 1, a tela
+        // diz que falta sessao em vez de fingir uma media.
+        let media = |valores: Vec<f64>| -> Option<f64> {
+            if anteriores.len() < 2 || valores.is_empty() {
+                None
+            } else {
+                Some(valores.iter().sum::<f64>() / valores.len() as f64)
+            }
+        };
+        resumo.hist_media_fps_medio =
+            media(anteriores.iter().filter_map(|r| r.fps_medio).collect());
+        resumo.hist_media_one_percent_low =
+            media(anteriores.iter().filter_map(|r| r.one_percent_low).collect());
+        resumo.hist_media_gpu_temp_max_c =
+            media(anteriores.iter().filter_map(|r| r.gpu_temp_max_c).collect());
+        resumo.hist_media_cpu_temp_max_c =
+            media(anteriores.iter().filter_map(|r| r.cpu_temp_max_c).collect());
+        resumo.hist_media_custo_rs =
+            media(anteriores.iter().filter_map(|r| r.custo_rs).collect());
+    }
+
+    pub fn registrar(&mut self, resumo: &mut ResumoSessao) {
+        self.comparativo_para(resumo);
         let mut guardado = resumo.clone();
         guardado.nova = false;
         self.sessoes.push(guardado);
@@ -458,6 +509,40 @@ impl HistoricoJogos {
             HISTORICO_MAX_JOGOS,
             itens.join(",")
         )
+    }
+
+    /// Exportacao CSV (1.8.0): uma linha por sessao, separador
+    /// ";" e decimal com ponto (planilha le sem brigar). Campo
+    /// sem dado fica vazio, nunca zero inventado.
+    pub fn to_csv(&self) -> String {
+        fn num(v: Option<f64>, dec: usize) -> String {
+            v.map(|x| format!("{x:.dec$}")).unwrap_or_default()
+        }
+        let mut out = String::from(
+            "jogo;inicio_unix;fim_unix;duracao_segundos;fps_medio;one_percent_low;zero_one_percent_low;gpu_temp_max_c;cpu_temp_max_c;potencia_media_w;custo_rs;tarifa_kwh;stutters;frames_capturados;fonte_frame_time\n",
+        );
+        for r in &self.sessoes {
+            let jogo = r.jogo.replace(';', ",");
+            out.push_str(&format!(
+                "{};{};{};{:.0};{};{};{};{};{};{};{};{};{};{};{}\n",
+                jogo,
+                r.inicio_unix,
+                r.fim_unix,
+                r.duracao_segundos,
+                num(r.fps_medio, 1),
+                num(r.one_percent_low, 1),
+                num(r.zero_one_percent_low, 1),
+                num(r.gpu_temp_max_c, 1),
+                num(r.cpu_temp_max_c, 1),
+                num(r.potencia_media_w, 1),
+                num(r.custo_rs, 4),
+                r.tarifa_kwh,
+                r.stutters,
+                r.frames_capturados,
+                r.fonte_frame_time.replace(';', ","),
+            ));
+        }
+        out
     }
 
     /// Le o historico-jogos.json (tolerante: lixo = vazio; sessao
@@ -627,6 +712,11 @@ mod tests {
             hist_sessoes_anteriores: None,
             hist_melhor_fps_medio: None,
             hist_melhor_one_percent_low: None,
+            hist_media_fps_medio: None,
+            hist_media_one_percent_low: None,
+            hist_media_gpu_temp_max_c: None,
+            hist_media_cpu_temp_max_c: None,
+            hist_media_custo_rs: None,
         }
     }
 
@@ -644,13 +734,31 @@ mod tests {
         assert_eq!(r2.hist_sessoes_anteriores, Some(1));
         assert_eq!(r2.hist_melhor_fps_medio, Some(90.0));
         assert_eq!(r2.hist_melhor_one_percent_low, Some(40.0));
+        // 1 sessao anterior nao vira "media" (1.8.0).
+        assert_eq!(r2.hist_media_fps_medio, None);
+        // Com 2 anteriores, media de verdade: (90+95)/2.
+        let mut r2b = resumo("coroq-engine.exe", 25000, 100.0, 45.0);
+        r2b.gpu_temp_max_c = Some(70.0);
+        r2b.custo_rs = Some(0.30);
+        h.registrar(&mut r2b);
+        assert_eq!(r2b.hist_sessoes_anteriores, Some(2));
+        assert_eq!(r2b.hist_media_fps_medio, Some(92.5));
+        assert_eq!(r2b.hist_media_one_percent_low, Some(37.5));
+        // Sem temp/custo nas anteriores: media None, nao inventa.
+        assert_eq!(r2b.hist_media_gpu_temp_max_c, None);
+        assert_eq!(r2b.hist_media_custo_rs, None);
+        // Exportar CSV: cabecalho + linhas, vazio onde falta dado.
+        let csv = h.to_csv();
+        assert!(csv.starts_with("jogo;inicio_unix;"), "{csv}");
+        assert!(csv.contains("coroq-engine.exe;"), "{csv}");
+        assert_eq!(csv.lines().count(), 1 + h.sessoes.len());
         // Outro jogo nao mistura.
         let mut r3 = resumo("outro.exe", 30000, 60.0, 30.0);
         h.registrar(&mut r3);
         assert_eq!(r3.hist_primeira_sessao, Some(true));
         // Ida e volta pelo arquivo, com nome como veio do RTSS.
         let lido = HistoricoJogos::parse(&h.to_json());
-        assert_eq!(lido.sessoes.len(), 3);
+        assert_eq!(lido.sessoes.len(), 4);
         assert_eq!(lido.sessoes[0].jogo, "coroq-engine.exe");
         assert!(!lido.sessoes[0].nova);
         assert_eq!(HistoricoJogos::parse("lixo").sessoes.len(), 0);
