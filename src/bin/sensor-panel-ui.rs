@@ -25,6 +25,10 @@
 //! jogando no controle.
 //! 1.6.3: clima buscado ao abrir e a cada 15 min (persistido em
 //! clima.json), para a linha ja existir quando a espera entrar.
+//! 1.7.0: espera agora (botao, atalho global Ctrl+Alt+D e
+//! celular), fundacao do celular (QR + PIN de 6 digitos na
+//! telinha, sessao lembrada 30 dias, revogavel), clima completo
+//! na espera e animacao adaptativa com a GPU saturada.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -34,7 +38,9 @@ use sensor_core::collector::Collector;
 use sensor_core::energia::EnergyLog;
 use sensor_core::clima::{self, ClimaCache};
 use sensor_core::phone::{lan_ip, AcaoCelular, AcaoProvider, PhoneServer, SnapshotProvider};
-use sensor_core::{format_config, json_escape, parse_config, snapshot_to_json, Config, Records};
+use sensor_core::{
+    format_config, json_escape, parse_config, snapshot_to_json, Config, EstadoEspera, Records,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -93,6 +99,8 @@ struct AppState {
     clima: Arc<Mutex<ClimaCache>>,
     /// Atividade do controle (1.6.0), thread em win.rs.
     atividade: sensor_core::atividade::AtividadeCompartilhada,
+    /// Espera manual (1.7.0): botao/atalho/celular compartilham.
+    espera: Arc<Mutex<EstadoEspera>>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -161,12 +169,91 @@ fn phone_status_json(state: &AppState) -> String {
     let ligado = state.phone.lock().unwrap().is_some();
     let url = state.phone_url.lock().unwrap().clone();
     let erro = state.phone_erro.lock().unwrap().clone();
+    // O PIN so aparece aqui, para a tela de Configuracoes da
+    // telinha mostrar (pareamento). Nunca vai para o celular,
+    // para log nem para o estado de controle.
+    let pin = if ligado {
+        let senha = state.config.lock().unwrap().celular_senha.clone();
+        if pin_valido(&senha) {
+            format!("\"{}\"", json_escape(&senha))
+        } else {
+            "null".into()
+        }
+    } else {
+        "null".into()
+    };
     format!(
-        "{{\"ligado\":{},\"url\":{},\"erro\":{}}}",
+        "{{\"ligado\":{},\"url\":{},\"erro\":{},\"pin\":{}}}",
         ligado,
         url.map(|u| format!("\"{}\"", json_escape(&u))).unwrap_or_else(|| "null".into()),
         erro.map(|e| format!("\"{}\"", json_escape(&e))).unwrap_or_else(|| "null".into()),
+        pin,
     )
+}
+
+fn pin_valido(senha: &str) -> bool {
+    senha.len() == 6 && senha.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Novo PIN + revoga as sessoes lembradas (1.7.0): o celular
+/// pareado precisa digitar o PIN novo. Devolve o status (com o
+/// PIN novo) para as Configuracoes mostrarem na telinha.
+#[tauri::command]
+fn celular_novo_pin(state: tauri::State<'_, AppState>) -> String {
+    {
+        let phone = state.phone.lock().unwrap();
+        if let Some(server) = phone.as_ref() {
+            server.revogar_sessoes();
+        }
+    }
+    {
+        let mut config = state.config.lock().unwrap();
+        config.celular_senha = gerar_pin();
+        save_config_file(&config);
+    }
+    {
+        let mut phone = state.phone.lock().unwrap();
+        if let Some(server) = phone.take() {
+            server.stop();
+        }
+    }
+    sync_phone(&state);
+    phone_status_json(&state)
+}
+
+/// Espera manual (1.7.0): a tela consulta 2x/s (e reporta se ha
+/// jogo, para a prioridade do jogo valer tambem no comando do
+/// celular/atalho). Devolve o estado para a tela desenhar.
+#[tauri::command]
+fn espera_status(state: tauri::State<'_, AppState>, jogando: bool) -> String {
+    let mut espera = state.espera.lock().unwrap();
+    espera.registrar_jogando(jogando);
+    espera_json(&espera)
+}
+
+fn espera_json(espera: &EstadoEspera) -> String {
+    let aviso = match &espera.aviso {
+        Some(a) => format!("\"{}\"", json_escape(a)),
+        None => "null".into(),
+    };
+    format!(
+        "{{\"forcada\":{},\"jogando\":{},\"aviso\":{}}}",
+        espera.forcada, espera.jogando, aviso
+    )
+}
+
+#[tauri::command]
+fn espera_agora(state: tauri::State<'_, AppState>) -> String {
+    let mut espera = state.espera.lock().unwrap();
+    let _ = espera.pedir_espera();
+    espera_json(&espera)
+}
+
+#[tauri::command]
+fn espera_acordar(state: tauri::State<'_, AppState>) -> String {
+    let mut espera = state.espera.lock().unwrap();
+    espera.acordar();
+    espera_json(&espera)
 }
 
 #[tauri::command]
@@ -177,19 +264,31 @@ fn phone_status(state: tauri::State<'_, AppState>) -> String {
 /// Estado seguro para o controle pelo celular (1.4.0 item 9):
 /// so modo jogo/layout/tema/versao/atualizacao. Senha do celular
 /// e topico ntfy NUNCA entram nesta resposta.
-fn controle_estado_json(config: &Config, update: &UpdateState) -> String {
+fn controle_estado_json(
+    config: &Config,
+    update: &UpdateState,
+    espera: &EstadoEspera,
+) -> String {
     let disponivel = match &update.disponivel {
         Some(r) => format!("\"{}\"", json_escape(&r.versao)),
         None => "null".into(),
     };
+    let aviso = match &espera.aviso {
+        Some(a) => format!("\"{}\"", json_escape(a)),
+        None => "null".into(),
+    };
     format!(
-        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{}}}",
+        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{}}}",
         config.modo_jogo,
         json_escape(&config.modo_jogo_layout),
         json_escape(&config.tema),
         atualizacao::VERSAO_ATUAL,
         update.verificando,
         disponivel,
+        espera.forcada,
+        aviso,
+        config.descanso_minutos,
+        config.animacoes_fluidas,
     )
 }
 
@@ -261,8 +360,11 @@ fn sync_phone(state: &AppState) {
     if phone.is_some() {
         return;
     }
-    if config.celular_senha.is_empty() {
-        config.celular_senha = gerar_senha();
+    if !pin_valido(&config.celular_senha) {
+        // 1.7.0: pareamento por PIN de 6 digitos (antes era uma
+        // senha gerada de 8 caracteres). Senha antiga nao serve
+        // como PIN: gera um novo e a telinha mostra.
+        config.celular_senha = gerar_pin();
         save_config_file(&config);
     }
     let tx = state.pedidos.lock().unwrap().clone();
@@ -273,20 +375,31 @@ fn sync_phone(state: &AppState) {
     // servidor, para nao derrubar a sessao do celular).
     let config_controle = state.config.clone();
     let update_controle = state.update.clone();
+    let espera_controle = state.espera.clone();
     let controle: SnapshotProvider = Arc::new(move || {
         controle_estado_json(
             &config_controle.lock().unwrap(),
             &update_controle.lock().unwrap(),
+            &espera_controle.lock().unwrap(),
         )
     });
     let resumo: SnapshotProvider = Arc::new(resumo_celular_json);
     let config_acao = state.config.clone();
     let update_acao = state.update.clone();
+    let espera_acao = state.espera.clone();
     let acao: AcaoProvider = Arc::new(move |acao: AcaoCelular| {
         match acao {
             AcaoCelular::VerificarAtualizacao => {
                 // So verificar (baixar/aplicar continua clique no PC).
                 checar_atualizacao(update_acao.clone());
+            }
+            // 1.7.0: espera pelo celular (jogo aberto recusa com
+            // aviso, que volta no estado para a pagina mostrar).
+            AcaoCelular::EsperaAgora => {
+                let _ = espera_acao.lock().unwrap().pedir_espera();
+            }
+            AcaoCelular::Acordar => {
+                espera_acao.lock().unwrap().acordar();
             }
             outra => {
                 let mut c = config_acao.lock().unwrap();
@@ -294,7 +407,12 @@ fn sync_phone(state: &AppState) {
                     AcaoCelular::ModoJogo(ligar) => c.modo_jogo = ligar,
                     AcaoCelular::Layout(layout) => c.modo_jogo_layout = layout,
                     AcaoCelular::Tema(tema) => c.tema = tema,
-                    AcaoCelular::VerificarAtualizacao => unreachable!(),
+                    AcaoCelular::DescansoMinutos(minutos) => {
+                        c.descanso_minutos = minutos;
+                        c.descanso = true;
+                    }
+                    AcaoCelular::Animacoes(ligar) => c.animacoes_fluidas = ligar,
+                    _ => unreachable!(),
                 }
                 save_config_file(&c);
             }
@@ -302,6 +420,7 @@ fn sync_phone(state: &AppState) {
         controle_estado_json(
             &config_acao.lock().unwrap(),
             &update_acao.lock().unwrap(),
+            &espera_acao.lock().unwrap(),
         )
     });
     match PhoneServer::start(
@@ -313,6 +432,7 @@ fn sync_phone(state: &AppState) {
         controle,
         resumo,
         acao,
+        Some(exe_dir().join("celular-sessoes.json")),
     ) {
         Ok(server) => {
             let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".into());
@@ -327,23 +447,55 @@ fn sync_phone(state: &AppState) {
     }
 }
 
-fn gerar_senha() -> String {
-    // 8 caracteres legiveis a partir do relogio (senha local do celular;
-    // ele pode trocar na tela de configuracoes).
+fn gerar_pin() -> String {
+    // PIN de 6 digitos para parear o celular (1.7.0): aparece so
+    // na telinha, digitado uma vez; 5 erros bloqueiam por 60 s.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let alfabeto: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let mut x = (nanos as u64) ^ ((std::process::id() as u64) << 21);
-    (0..8)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            alfabeto[(x % alfabeto.len() as u64) as usize] as char
-        })
-        .collect()
+    let mut x = (nanos as u64) ^ ((std::process::id() as u64) << 21) ^ 0x2545_F491_4F6C_DD1D;
+    for _ in 0..8 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+    }
+    format!("{:06}", 100_000 + (x % 900_000))
+}
+
+/// Atalho global da espera (1.7.0): observa a combinacao da
+/// config (padrao Ctrl+Alt+D) no sistema inteiro, sem registrar
+/// hotkey nem roubar a tecla do jogo. Apertar de novo acorda.
+fn iniciar_atalho_espera(
+    config: Arc<Mutex<Config>>,
+    espera: Arc<Mutex<EstadoEspera>>,
+) {
+    std::thread::spawn(move || {
+        let mut pressionado = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let atalho = config.lock().unwrap().atalho_espera.clone();
+            // VK: Ctrl 0x11, Alt 0x12, Shift 0x10, D 0x44, R 0x52.
+            let combo = match atalho.as_str() {
+                "ctrl+alt+d" => Some((0x12, 0x44)),
+                "ctrl+alt+r" => Some((0x12, 0x52)),
+                "ctrl+shift+d" => Some((0x10, 0x44)),
+                _ => None,
+            };
+            let agora = match combo {
+                Some((modificador, letra)) => {
+                    sensor_core::win::tecla_pressionada(0x11)
+                        && sensor_core::win::tecla_pressionada(modificador)
+                        && sensor_core::win::tecla_pressionada(letra)
+                }
+                None => false,
+            };
+            if agora && !pressionado {
+                let _ = espera.lock().unwrap().alternar();
+            }
+            pressionado = agora;
+        }
+    });
 }
 
 /// Salva a config vinda da tela, aplica ping/celular e devolve o
@@ -1056,7 +1208,9 @@ fn main() {
                 .and_then(|t| clima::parse_salvo(&t)),
         ))),
         atividade,
+        espera: Arc::new(Mutex::new(EstadoEspera::default())),
     };
+    iniciar_atalho_espera(state.config.clone(), state.espera.clone());
     // Clima (1.6.3): busca ao abrir e renova a cada 15 min em
     // segundo plano, para a linha ja existir quando a espera
     // entrar (antes so buscava ao entrar e a tela repedia 60 s
@@ -1087,6 +1241,10 @@ fn main() {
             save_config,
             phone_status,
             phone_qr,
+            celular_novo_pin,
+            espera_status,
+            espera_agora,
+            espera_acordar,
             alerta_qr,
             alerta_teste,
             update_status,
@@ -1191,10 +1349,14 @@ mod tests {
     }
 
     #[test]
-    fn senha_gerada_tem_8_caracteres() {
-        let s = gerar_senha();
-        assert_eq!(s.len(), 8);
-        assert!(s.chars().all(|c| c.is_ascii_alphanumeric()));
+    fn pin_gerado_tem_6_digitos() {
+        for _ in 0..20 {
+            let s = gerar_pin();
+            assert!(pin_valido(&s), "{s}");
+        }
+        assert!(!pin_valido(""));
+        assert!(!pin_valido("12345"));
+        assert!(!pin_valido("abcdef12"));
     }
 
     #[test]
@@ -1213,12 +1375,20 @@ mod tests {
         let mut c = Config::default();
         c.celular_senha = "senha-secreta".into();
         c.alerta_topico = "topico-secreto".into();
-        let j = controle_estado_json(&c, &UpdateState::default());
+        let j = controle_estado_json(
+            &c,
+            &UpdateState::default(),
+            &EstadoEspera::default(),
+        );
         assert!(j.contains("\"modo_jogo\":true"), "{j}");
         assert!(j.contains("\"layout\":\"3cartoes\""), "{j}");
         assert!(!j.contains("senha-secreta"), "{j}");
         assert!(!j.contains("topico-secreto"), "{j}");
         assert!(!j.contains("celular_senha") && !j.contains("alerta_topico"), "{j}");
+        // 1.7.0: estado da espera/minutos/animacoes vai ao celular.
+        assert!(j.contains("\"espera_forcada\":false"), "{j}");
+        assert!(j.contains("\"descanso_minutos\":5"), "{j}");
+        assert!(j.contains("\"animacoes_fluidas\":true"), "{j}");
     }
 
     #[test]

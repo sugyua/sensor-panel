@@ -1,8 +1,13 @@
-//! Servidor local para ver o painel no celular (fase 3, item 4).
-//! So rede de casa: escuta na LAN, nunca deve ser exposto para a
-//! internet (nao abrir porta no roteador). Desligado por padrao;
-//! a interface liga/desliga. Senha obrigatoria para ver os dados;
-//! o QR code leva so a URL, nunca a senha.
+//! Servidor local para ver/controlar o painel no celular (fase 3,
+//! item 4; 1.7.0: fundacao do celular). So rede de casa: escuta na
+//! LAN, nunca deve ser exposto para a internet (nao abrir porta
+//! no roteador). Desligado por padrao; a interface liga/desliga.
+//! Pareamento: QR code leva so a URL; o PIN de 6 digitos aparece
+//! so na telinha e e digitado uma vez no celular. A sessao fica
+//! lembrada por 30 dias (cookie + hash do token persistido ao
+//! lado do exe, sobrevive a restart do painel) e pode ser
+//! revogada nas Configuracoes (novo PIN derruba as sessoes).
+//! PIN errado 5 vezes bloqueia novas tentativas por 60 s.
 //!
 //! HTTP minimo feito a mao com std (sem crate de servidor):
 //!   GET  /            pagina (login ou painel, conforme a sessao)
@@ -20,7 +25,8 @@
 //! PC). Nada de comando arbitrario e nada de config sensivel na
 //! resposta: senha do celular e topico ntfy nunca saem daqui.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +43,13 @@ pub enum AcaoCelular {
     Layout(String),
     Tema(String),
     VerificarAtualizacao,
+    /// 1.7.0: entrar em espera agora / acordar pelo celular.
+    EsperaAgora,
+    Acordar,
+    /// 1.7.0: minutos da espera automatica (1..=120).
+    DescansoMinutos(u32),
+    /// 1.7.0: animacoes fluidas ligadas/desligadas.
+    Animacoes(bool),
 }
 
 /// Executa a acao no painel e devolve o JSON de estado seguro
@@ -58,14 +71,28 @@ pub fn parse_acao(body: &str) -> Option<AcaoCelular> {
             Some(AcaoCelular::Tema(v.to_string()))
         }
         ("verificar_atualizacao", _) => Some(AcaoCelular::VerificarAtualizacao),
+        ("espera_agora", _) => Some(AcaoCelular::EsperaAgora),
+        ("acordar", _) => Some(AcaoCelular::Acordar),
+        ("descanso_minutos", v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|m| (1..=120).contains(m))
+            .map(AcaoCelular::DescansoMinutos),
+        ("animacoes", "ligar") => Some(AcaoCelular::Animacoes(true)),
+        ("animacoes", "desligar") => Some(AcaoCelular::Animacoes(false)),
         _ => None,
     }
 }
+
+/// Sessao lembrada: 30 dias no cookie e no arquivo de hashes.
+pub const SESSAO_DIAS: u64 = 30;
 
 pub struct PhoneServer {
     pub port: u16,
     stop: Arc<AtomicBool>,
     join: Option<std::thread::JoinHandle<()>>,
+    sessions: Arc<Mutex<HashMap<String, u64>>>,
+    sessoes_path: Option<PathBuf>,
 }
 
 impl PhoneServer {
@@ -81,10 +108,12 @@ impl PhoneServer {
         controle: SnapshotProvider,
         resumo: SnapshotProvider,
         acao: AcaoProvider,
+        sessoes_path: Option<PathBuf>,
     ) -> Result<PhoneServer, String> {
         if password.is_empty() {
-            return Err("defina uma senha do celular antes de ligar".into());
+            return Err("defina o PIN do celular antes de ligar".into());
         }
+        let sessions = Arc::new(Mutex::new(carregar_sessoes(sessoes_path.as_deref())));
         let mut last_err = String::new();
         for candidate in port..=port.saturating_add(4) {
             match TcpListener::bind((bind, candidate)) {
@@ -93,18 +122,35 @@ impl PhoneServer {
                     let _ = listener.set_nonblocking(true);
                     let stop = Arc::new(AtomicBool::new(false));
                     let stop_thread = stop.clone();
+                    let sessions_thread = sessions.clone();
+                    let sessoes_path_thread = sessoes_path.clone();
                     let join = std::thread::spawn(move || {
                         serve(
                             listener, password, tarifa_kwh, provider, controle, resumo, acao,
-                            stop_thread,
+                            stop_thread, sessions_thread, sessoes_path_thread,
                         )
                     });
-                    return Ok(PhoneServer { port: actual, stop, join: Some(join) });
+                    return Ok(PhoneServer {
+                        port: actual,
+                        stop,
+                        join: Some(join),
+                        sessions,
+                        sessoes_path,
+                    });
                 }
                 Err(e) => last_err = e.to_string(),
             }
         }
         Err(format!("nao conseguiu escutar na porta {port}: {last_err}"))
+    }
+
+    /// Revoga todas as sessoes lembradas (1.7.0): o celular vai
+    /// precisar do PIN de novo. Apaga tambem o arquivo de hashes.
+    pub fn revogar_sessoes(&self) {
+        if let Ok(mut s) = self.sessions.lock() {
+            s.clear();
+        }
+        salvar_sessoes(self.sessoes_path.as_deref(), &HashMap::new());
     }
 
     pub fn stop(mut self) {
@@ -123,13 +169,45 @@ pub fn lan_ip() -> Option<String> {
     socket.local_addr().ok().map(|a| a.ip().to_string())
 }
 
+fn agora_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn new_token() -> String {
+    // 32 bytes do gerador do sistema (BCryptGenRandom no Windows);
+    // fora dele, mistura tempo+pid+contador. O token cru so vive
+    // no cookie do celular: no PC fica so o hash (ver abaixo).
+    #[cfg(windows)]
+    {
+        let mut bytes = [0u8; 32];
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                alg: *mut std::ffi::c_void,
+                buf: *mut u8,
+                len: u32,
+                flags: u32,
+            ) -> i32;
+        }
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x2.
+        let ok = unsafe {
+            BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), 32, 0x2) == 0
+        };
+        if ok {
+            return bytes.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
+    static CONTADOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    // Mistura tempo + pid; suficiente para sessao local descartavel.
-    let mut x = (nanos as u64) ^ ((std::process::id() as u64) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut x = (nanos as u64)
+        ^ ((std::process::id() as u64) << 32)
+        ^ CONTADOR.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::SeqCst);
     let mut out = String::new();
     for _ in 0..4 {
         x ^= x << 13;
@@ -138,6 +216,52 @@ fn new_token() -> String {
         out.push_str(&format!("{x:016x}"));
     }
     out
+}
+
+/// Hash do token para guardar no PC (o token cru nunca e gravado).
+/// FNV-1a 64 em duas sementes: nao e cofre, e so para o arquivo
+/// de sessoes nao virar uma lista de chaves prontas para usar.
+fn hash_token(token: &str) -> String {
+    let mut out = String::new();
+    for semente in [0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4] {
+        let mut h = semente;
+        for b in token.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        out.push_str(&format!("{h:016x}"));
+    }
+    out
+}
+
+fn carregar_sessoes(path: Option<&std::path::Path>) -> HashMap<String, u64> {
+    let mut out = HashMap::new();
+    let Some(path) = path else { return out };
+    let Ok(texto) = std::fs::read_to_string(path) else { return out };
+    let agora = agora_unix();
+    // Formato nosso: {"<hash>": <expira_unix>, ...}
+    for par in texto.split(',') {
+        let Some((chave, valor)) = par.split_once(':') else { continue };
+        let hash = chave.trim().trim_matches(['{', '}', '"', ' ', '\n']);
+        let expira: u64 = valor
+            .trim()
+            .trim_matches(['}', ' ', '\n'])
+            .parse()
+            .unwrap_or(0);
+        if hash.len() == 32 && expira > agora {
+            out.insert(hash.to_string(), expira);
+        }
+    }
+    out
+}
+
+fn salvar_sessoes(path: Option<&std::path::Path>, sessoes: &HashMap<String, u64>) {
+    let Some(path) = path else { return };
+    let pares: Vec<String> = sessoes
+        .iter()
+        .map(|(h, e)| format!("\"{h}\":{e}"))
+        .collect();
+    let _ = std::fs::write(path, format!("{{{}}}\n", pares.join(",")));
 }
 
 /// Comparacao sem sair no primeiro byte diferente (evita vazar a
@@ -221,14 +345,17 @@ input{width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px
 background:#0d1017;color:#e8edf5;font-size:16px;margin-bottom:12px}\
 button{width:100%;padding:12px;border:0;border-radius:8px;background:#2563eb;color:#fff;\
 font-size:16px;font-weight:700}</style></head><body><form method='post' action='/login'>\
-<h1>Sensor Panel</h1><p>Digite a senha do celular definida no painel.</p>\
-<input type='password' name='senha' autocomplete='current-password' autofocus>\
-<button type='submit'>Entrar</button></form></body></html>";
+<h1>Sensor Panel</h1><p>Digite o PIN de 6 dígitos mostrado na telinha do PC (Configurações → Celular). Só precisa uma vez: este celular fica lembrado.</p>\
+<input type='password' name='senha' inputmode='numeric' pattern='[0-9]*' maxlength='6' autocomplete='one-time-code' placeholder='PIN de 6 dígitos' autofocus>\
+<button type='submit'>Parear</button></form></body></html>";
 
 fn panel_page(tarifa_kwh: f64) -> String {
     format!(
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>\
 <meta name='viewport' content='width=device-width, initial-scale=1'>\
+<meta name='apple-mobile-web-app-capable' content='yes'>\
+<meta name='apple-mobile-web-app-status-bar-style' content='black-translucent'>\
+<meta name='theme-color' content='#0d1017'>\
 <title>Sensor Panel</title><style>body{{background:#0d1017;color:#e8edf5;\
 font-family:system-ui,sans-serif;margin:0;padding:18px}}\
 h1{{font-size:20px;margin:0 0 4px}}.sub{{color:#8b96ab;font-size:13px;margin-bottom:16px}}\
@@ -244,8 +371,8 @@ a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ct
 <div class='card'><div class='k'>FPS</div><div class='v' id='fps'>--</div></div>\
 <div class='card'><div class='k'>Memória</div><div class='v' id='ram'>--</div></div>\
 <div class='card'><div class='k'>Consumo (soma parcial)</div><div class='v' id='w'>--</div></div>\
-<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
-</div><script>const tarifa={tarifa_kwh};\
+<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-espera' type='button'>Entrar em espera agora</button><button id='btn-acordar' type='button'>Acordar</button><select id='sel-minutos' aria-label='Minutos até a espera'><option value='1'>Espera após 1 min</option><option value='3'>Espera após 3 min</option><option value='5'>Espera após 5 min</option><option value='10'>Espera após 10 min</option><option value='15'>Espera após 15 min</option><option value='30'>Espera após 30 min</option></select><button id='btn-anim' type='button'>Animações</button><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
+<p style='color:#8b96ab;font-size:13px;margin-top:16px'>Para virar atalho: no Safari, Compartilhar → Adicionar à Tela de Início. Só funciona no mesmo Wi-Fi de casa.</p></div><script>const tarifa={tarifa_kwh};\
 const n=(v,d=0)=>v==null?'--':Number(v).toLocaleString('pt-BR',{{minimumFractionDigits:d,maximumFractionDigits:d}});\
 async function tick(){{try{{const r=await fetch('/api');if(r.status===401){{location.reload();return;}}\
 const s=await r.json();const g=s.gpu||{{}};\
@@ -256,7 +383,7 @@ ram.innerHTML=n(s.ram_used_percent)+'% <small>'+n(s.ram_used_gib,1)+' GB</small>
 w.innerHTML=s.power_pc_w==null?'--':n(s.power_pc_w)+' W <small>R$ '+n(s.power_pc_w/1000*tarifa,2)+'/h</small>';\
 ping.innerHTML=s.ping_ms==null?'--':n(s.ping_ms)+' <small>ms</small>';\
 sub.firstChild.textContent='atualizado '+new Date().toLocaleTimeString('pt-BR')+' · ';\
-}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;el('controle-status').textContent='Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}carregarControle();carregarResumo();</script></body></html>"
+}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;if(c.descanso_minutos)el('sel-minutos').value=String(c.descanso_minutos);el('btn-anim').textContent=c.animacoes_fluidas?'Animações: ligadas':'Animações: desligadas';el('btn-anim').dataset.valor=c.animacoes_fluidas?'desligar':'ligar';el('btn-espera').textContent=c.espera_forcada?'Em espera (toque em Acordar)':'Entrar em espera agora';el('controle-status').textContent=(c.aviso_espera?c.aviso_espera+' · ':'')+(c.espera_forcada?'Painel em espera agora. · ':'')+'Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-espera').addEventListener('click',()=>acao('espera_agora',''));el('btn-acordar').addEventListener('click',()=>acao('acordar',''));el('sel-minutos').addEventListener('change',e=>acao('descanso_minutos',e.target.value));el('btn-anim').addEventListener('click',()=>acao('animacoes',el('btn-anim').dataset.valor));el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}carregarControle();carregarResumo();</script></body></html>"
     )
 }
 
@@ -268,7 +395,9 @@ fn handle(
     controle: &SnapshotProvider,
     resumo: &SnapshotProvider,
     acao: &AcaoProvider,
-    sessions: &Arc<Mutex<HashSet<String>>>,
+    sessions: &Arc<Mutex<HashMap<String, u64>>>,
+    sessoes_path: Option<&std::path::Path>,
+    tentativas: &Arc<Mutex<(u32, u64)>>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut buf = [0u8; 16384];
@@ -309,32 +438,73 @@ fn handle(
     let method = line.next().unwrap_or("");
     let path = line.next().unwrap_or("/").split('?').next().unwrap_or("/");
     let authed = cookie_token(head)
-        .map(|t| sessions.lock().map(|s| s.contains(&t)).unwrap_or(false))
+        .map(|t| {
+            sessions
+                .lock()
+                .map(|s| {
+                    s.get(&hash_token(&t))
+                        .map(|expira| *expira > agora_unix())
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        })
         .unwrap_or(false);
 
     match (method, path) {
         ("POST", "/login") => {
+            // PIN de 6 digitos pede freio: 5 erros seguidos
+            // bloqueiam novas tentativas por 60 s.
+            let bloqueado = tentativas
+                .lock()
+                .map(|t| t.1 > agora_unix())
+                .unwrap_or(false);
+            if bloqueado {
+                respond(
+                    &mut stream,
+                    "429 Too Many Requests",
+                    "text/html; charset=utf-8",
+                    "Muitas tentativas. Espere 1 minuto e tente o PIN de novo.",
+                    "",
+                );
+                return;
+            }
             let given = form_field(body, "senha").unwrap_or_default();
             if password_ok(&given, password) {
+                if let Ok(mut t) = tentativas.lock() {
+                    *t = (0, 0);
+                }
                 let token = new_token();
+                let expira = agora_unix() + SESSAO_DIAS * 86400;
                 if let Ok(mut s) = sessions.lock() {
-                    s.insert(token.clone());
+                    s.insert(hash_token(&token), expira);
+                    salvar_sessoes(sessoes_path, &s);
                 }
                 respond(
                     &mut stream,
                     "303 See Other",
                     "text/html; charset=utf-8",
                     "",
-                    &format!("Location: /\r\nSet-Cookie: sessao={token}; Path=/; HttpOnly; SameSite=Lax\r\n"),
+                    &format!(
+                        "Location: /\r\nSet-Cookie: sessao={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}\r\n",
+                        SESSAO_DIAS * 86400
+                    ),
                 );
             } else {
+                if let Ok(mut t) = tentativas.lock() {
+                    t.0 += 1;
+                    if t.0 >= 5 {
+                        t.1 = agora_unix() + 60;
+                        t.0 = 0;
+                    }
+                }
                 respond(&mut stream, "401 Unauthorized", "text/html; charset=utf-8", LOGIN_PAGE, "");
             }
         }
         ("GET", "/sair") => {
             if let Some(t) = cookie_token(head) {
                 if let Ok(mut s) = sessions.lock() {
-                    s.remove(&t);
+                    s.remove(&hash_token(&t));
+                    salvar_sessoes(sessoes_path, &s);
                 }
             }
             respond(
@@ -407,8 +577,10 @@ fn serve(
     resumo: SnapshotProvider,
     acao: AcaoProvider,
     stop: Arc<AtomicBool>,
+    sessions: Arc<Mutex<HashMap<String, u64>>>,
+    sessoes_path: Option<PathBuf>,
 ) {
-    let sessions = Arc::new(Mutex::new(HashSet::new()));
+    let tentativas = Arc::new(Mutex::new((0u32, 0u64)));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
@@ -418,10 +590,20 @@ fn serve(
                 let resumo = resumo.clone();
                 let acao = acao.clone();
                 let sessions = sessions.clone();
+                let sessoes_path = sessoes_path.clone();
+                let tentativas = tentativas.clone();
                 std::thread::spawn(move || {
                     handle(
-                        stream, &password, tarifa_kwh, &provider, &controle, &resumo, &acao,
+                        stream,
+                        &password,
+                        tarifa_kwh,
+                        &provider,
+                        &controle,
+                        &resumo,
+                        &acao,
                         &sessions,
+                        sessoes_path.as_deref(),
+                        &tentativas,
                     )
                 });
             }
@@ -466,7 +648,7 @@ mod tests {
     }
 
     fn login(port: u16) -> String {
-        let body = "senha=senha-teste";
+        let body = "senha=123456";
         let r = http(
             port,
             &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
@@ -483,7 +665,7 @@ mod tests {
         let acoes = Arc::new(Mutex::new(Vec::new()));
         let (provider, controle, resumo, acao) = providers_teste(acoes);
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "senha-teste".into(), 1.2298, provider, controle, resumo, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -500,7 +682,7 @@ mod tests {
         );
         assert!(r.contains("401") && !r.contains("Set-Cookie: sessao=") || r.contains("401"), "{r}");
         // Senha certa: cookie de sessao e /api libera.
-        let body = "senha=senha-teste";
+        let body = "senha=123456";
         let r = http(
             port,
             &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
@@ -525,7 +707,7 @@ mod tests {
         let acoes = Arc::new(Mutex::new(Vec::new()));
         let (provider, controle, resumo, acao) = providers_teste(acoes);
         assert!(PhoneServer::start(
-            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, acao
+            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, acao, None
         )
         .is_err());
     }
@@ -549,6 +731,17 @@ mod tests {
             parse_acao("acao=verificar_atualizacao"),
             Some(AcaoCelular::VerificarAtualizacao)
         );
+        // 1.7.0: espera/acordar/minutos/animacoes na lista branca.
+        assert_eq!(parse_acao("acao=espera_agora"), Some(AcaoCelular::EsperaAgora));
+        assert_eq!(parse_acao("acao=acordar"), Some(AcaoCelular::Acordar));
+        assert_eq!(
+            parse_acao("acao=descanso_minutos&valor=10"),
+            Some(AcaoCelular::DescansoMinutos(10))
+        );
+        assert_eq!(
+            parse_acao("acao=animacoes&valor=desligar"),
+            Some(AcaoCelular::Animacoes(false))
+        );
         // Fora da lista branca: recusado, nunca repassado.
         for corpo in [
             "acao=layout&valor=banana",
@@ -557,6 +750,10 @@ mod tests {
             "acao=aplicar_atualizacao",
             "acao=executar&valor=calc.exe",
             "acao=config&valor=celular_senha",
+            "acao=descanso_minutos&valor=0",
+            "acao=descanso_minutos&valor=999",
+            "acao=descanso_minutos&valor=abc",
+            "acao=animacoes&valor=talvez",
             "valor=ligar",
             "",
         ] {
@@ -569,7 +766,7 @@ mod tests {
         let acoes = Arc::new(Mutex::new(Vec::new()));
         let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "senha-teste".into(), 1.2298, provider, controle, resumo, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -600,7 +797,7 @@ mod tests {
         };
         let r = post("acao=layout&valor=fps");
         assert!(r.contains("200") && r.contains("\"layout\":\"fps\""), "{r}");
-        assert!(!r.contains("senha-teste") && !r.contains("topico"), "{r}");
+        assert!(!r.contains("123456") && !r.contains("topico"), "{r}");
         let r = post("acao=executar&valor=calc.exe");
         assert!(r.contains("400"), "{r}");
         assert_eq!(
@@ -612,9 +809,72 @@ mod tests {
         assert!(r.contains("200") && r.contains("ultima_sessao"), "{r}");
         let r = http(port, &format!("GET / HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"));
         assert!(r.contains("Controle do painel") && r.contains("Verificar atualização"), "{r}");
-        assert!(!r.contains("senha-teste"), "senha nunca na pagina");
+        assert!(!r.contains("123456"), "senha nunca na pagina");
         assert!(r.contains(r"join('\n')"), "JS do resumo sem quebra literal");
         server.stop();
+    }
+
+    #[test]
+    fn sessao_lembrada_sobrevive_e_revoga() {
+        // 1.7.0: parear uma vez, sessao lembrada apos restart do
+        // servidor (hash persistido), revogar derruba na hora e
+        // PIN errado repetido bloqueia.
+        let dir = std::env::temp_dir().join(format!(
+            "sensor-panel-teste-sessoes-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let caminho = dir.join("celular-sessoes.json");
+        let _ = std::fs::remove_file(&caminho);
+        let acoes = Arc::new(Mutex::new(Vec::new()));
+        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let server = PhoneServer::start(
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao,
+            Some(caminho.clone()),
+        )
+        .unwrap();
+        let token = login(server.port);
+        // Cookie lembrado (Max-Age de 30 dias) e hash no arquivo,
+        // nunca o token cru.
+        let salvo = std::fs::read_to_string(&caminho).unwrap();
+        assert!(!salvo.contains(&token), "token cru nao pode ir ao arquivo");
+        assert!(salvo.contains(&hash_token(&token)));
+        server.stop();
+        // Restart: mesma sessao continua valendo sem PIN de novo.
+        let (provider, controle, resumo, acao) = providers_teste(acoes.clone());
+        let server = PhoneServer::start(
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, acao,
+            Some(caminho.clone()),
+        )
+        .unwrap();
+        let r = http(
+            server.port,
+            &format!("GET /api HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"),
+        );
+        assert!(r.contains("200"), "{r}");
+        // Revogar: a sessao morre na hora.
+        server.revogar_sessoes();
+        let r = http(
+            server.port,
+            &format!("GET /api HTTP/1.1\r\nHost: x\r\nCookie: sessao={token}\r\n\r\n"),
+        );
+        assert!(r.contains("401"), "{r}");
+        // 5 PINs errados: a 6a tentativa (mesmo certa) espera.
+        for _ in 0..5 {
+            let body = "senha=000000";
+            let _ = http(
+                server.port,
+                &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+            );
+        }
+        let body = "senha=123456";
+        let r = http(
+            server.port,
+            &format!("POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+        );
+        assert!(r.contains("429"), "{r}");
+        server.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-Sensor Panel 1.6.3 — Rust
+Sensor Panel 1.7.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,23 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.7.0 — espera agora, celular com QR+PIN, clima completo
+  - Entrar em espera agora: botão nas Configurações, atalho
+    global Ctrl+Alt+D (configurável) e pelo celular. Só acorda
+    com atividade ou comando; com jogo aberto é recusado com
+    aviso (o jogo tem prioridade).
+  - Celular: ligue "Controle pelo celular" nas Configurações,
+    aponte a câmera do iPhone para o QR da telinha (mesmo
+    Wi-Fi), digite o PIN de 6 dígitos mostrado nela uma vez
+    (fica lembrado por 30 dias) e adicione à Tela de Início.
+    Sensores ao vivo, espera/acordar, minutos da espera,
+    animações, layout, tema. Só rede local; gerar novo PIN
+    desconecta os celulares. Firewall: permitir só rede privada.
+  - Clima completo na espera: mínima/máxima de hoje, chance de
+    chuva e próximas 3 horas, busca a cada 15 min.
+  - Animação adaptativa: GPU saturada jogando reduz os gráficos
+    de 20 para 10/5 desenhos/s; volta a 20 fora do jogo.
 
 NOVIDADES DA 1.6.3 — clima de verdade na espera
   - Clima da tela de descanso buscado ao abrir o painel e

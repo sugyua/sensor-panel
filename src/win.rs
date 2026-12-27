@@ -65,6 +65,10 @@ mod stub {
     pub fn idle_segundos() -> Option<u64> {
         None
     }
+    /// Fora do Windows: sem leitura global de teclas.
+    pub fn tecla_pressionada(_vk: i32) -> bool {
+        false
+    }
     /// Fora do Windows: sem leitura de controle.
     pub fn iniciar_monitor_controle(_estado: crate::atividade::AtividadeCompartilhada) {}
     /// Fora do Windows: data UTC (so para testes/CLI).
@@ -774,6 +778,14 @@ mod imp {
     #[link(name = "user32")]
     extern "system" {
         fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
+        fn GetAsyncKeyState(vk: i32) -> i16;
+    }
+
+    /// Tecla pressionada agora, no sistema inteiro (1.7.0: atalho
+    /// global da espera, sem registrar hotkey nem roubar a tecla
+    /// do jogo — so observa a combinacao Ctrl+Alt/Shift+letra).
+    pub fn tecla_pressionada(vk: i32) -> bool {
+        unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
     }
 
     #[repr(C)]

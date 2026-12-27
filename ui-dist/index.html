@@ -186,6 +186,7 @@
              padding: .5rem 0; }
   #qr-area svg { width: 150px; height: 150px; background: #fff; border-radius: .4rem; }
   #qr-area .url { font-weight: 700; word-break: break-all; }
+  #qr-pin { font-size: 2rem; font-weight: 800; letter-spacing: .35em; }
 
   /* Modo jogo (1.1.0 item 3): FPS e temperaturas gigantes, resto
      some. Entra sozinho com jogo capturado (RTSS), sai ao fechar;
@@ -469,6 +470,9 @@
                     font-weight: 700; margin-top: .35em;
                     font-variant-numeric: tabular-nums; }
   #descanso-clima small { color: var(--muted); font-weight: 600; font-size: .65em; }
+  #descanso-clima-extra { font-size: clamp(.95rem, min(6.5vh, 4.2vw), 2.1rem);
+    color: var(--muted); font-weight: 600; margin-top: .35rem;
+    white-space: nowrap; }
   #descanso-consumo { font-size: clamp(1rem, min(8vh, 5vw), 2.6rem);
                       margin-top: .25em; font-variant-numeric: tabular-nums; }
   #descanso-consumo small { color: var(--muted); font-size: .7em; }
@@ -626,12 +630,13 @@
     <div id="descanso-relogio"><span id="descanso-hora">--:--</span><span id="descanso-segundos">:--</span></div>
     <div id="descanso-data">--</div>
     <div id="descanso-clima" style="display:none"></div>
+    <div id="descanso-clima-extra" style="display:none"></div>
     <div id="descanso-consumo" style="display:none"></div>
   </div>
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.6.3 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.7.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -672,10 +677,17 @@
       <input type="checkbox" id="cfg-avisos"></label>
     <label>Som no aviso de crítico
       <input type="checkbox" id="cfg-som"></label>
-    <label>Ver no celular (rede de casa)
+    <div class="secao">Celular — controlar e personalizar</div>
+    <label>Controle pelo celular (mesmo Wi-Fi)
       <input type="checkbox" id="cfg-celular"></label>
-    <label>Senha do celular
-      <input type="password" id="cfg-senha" autocomplete="off" placeholder="gerada ao ligar"></label>
+    <p class="dica">Ao ligar e salvar, aparece um QR code aqui embaixo:
+      aponte a câmera do iPhone, abra a página e digite o PIN de
+      6 dígitos mostrado na telinha — só uma vez, o celular fica
+      lembrado por 30 dias. De lá dá para ver os sensores, entrar
+      em espera/acordar, trocar layout e tema, mudar os minutos da
+      espera e ligar/desligar as animações. Só rede de casa: não
+      abra porta no roteador. Se o Windows perguntar do Firewall,
+      permita só em redes privadas.</p>
     <label>Modo jogo automático (FPS gigante)
       <input type="checkbox" id="cfg-modo-jogo"></label>
     <label>Layout do modo jogo
@@ -712,7 +724,19 @@
       <input type="checkbox" id="cfg-descanso"></label>
     <label>Descanso: depois de (minutos parado)
       <input type="number" id="cfg-descanso-minutos" min="1" max="120" step="1"></label>
+    <label>Atalho de teclado da espera (global)
+      <select id="cfg-atalho-espera">
+        <option value="ctrl+alt+d">Ctrl+Alt+D (padrão)</option>
+        <option value="ctrl+alt+r">Ctrl+Alt+R</option>
+        <option value="ctrl+shift+d">Ctrl+Shift+D</option>
+        <option value="nenhum">Nenhum</option>
+      </select></label>
+    <div class="linha-acao">
+      <button id="btn-espera-agora">Entrar em espera agora</button>
+      <span id="espera-status"></span>
+    </div>
     <p class="dica" id="atividade-diagnostico">Atividade: conferindo…</p>
+    <p class="dica" id="animacao-diagnostico">Animações: conferindo…</p>
     <p class="dica">Padrões: noturno das 23h às 7h com 25% (leve, e
       pausa sozinho no modo jogo para não atrapalhar a madrugada);
       parado escurece 50% após 5 min sem jogo, sem atividade e
@@ -722,14 +746,16 @@
       cortar nada nas bordas. A tela de descanso (relógio,
       consumo/custo do dia e clima da Penha Circular via
       Open-Meteo, coordenadas aproximadas do bairro, cache de
-      30 min) entra após 5 min sem nenhuma atividade — mouse,
+      15 min) entra após 5 min sem nenhuma atividade — mouse,
       teclado ou controle (DualSense/Xbox) — fora de jogo, nunca
       por cima do modo jogo, e sai na hora com qualquer atividade.
-      Sem internet, o clima some e o resto continua. Tudo aqui é
-      desligável.</p>
+      O botão "Entrar em espera agora", o atalho de teclado e o
+      celular entram na hora, sem esperar o timer; com jogo
+      aberto o comando é recusado com aviso. Sem internet, o
+      clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.6.3.</span>
+      <span id="update-status">Versão atual 1.7.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -772,9 +798,15 @@
     <div id="qr-area">
       <div id="qr-svg"></div>
       <div>
-        <div>Aponte a câmera do celular (mesma Wi-Fi):</div>
+        <div>1. Aponte a câmera do iPhone para o QR (mesmo Wi-Fi).<br>
+             2. Abra a página e digite este PIN:</div>
+        <div id="qr-pin">------</div>
+        <div>3. No Safari: Compartilhar → Adicionar à Tela de Início.</div>
         <div class="url" id="qr-url"></div>
         <div class="dica" id="qr-erro"></div>
+        <div class="linha-acao" style="margin-top:.5rem">
+          <button id="btn-novo-pin">Gerar novo PIN (desconecta celulares)</button>
+        </div>
       </div>
     </div>
     <div class="botoes">
@@ -1075,10 +1107,13 @@ function pixelShiftPosicao(agoraSegundos) {
 // Tela de descanso: so fora de jogo, com idle de verdade
 // (unificado: mouse/teclado/controle, 1.6.0), e nunca por cima
 // das Configuracoes nem do resumo da sessao. Padrao 5 min.
-function descansoDeveMostrar(cfg, jogando, idleSegundos, configAberta, resumoAberto) {
-  return !!(cfg.descanso && !jogando && idleSegundos != null &&
-    idleSegundos >= (cfg.descanso_minutos || 5) * 60 &&
-    !configAberta && !resumoAberto);
+function descansoDeveMostrar(cfg, jogando, idleSegundos, configAberta, resumoAberto, forcada) {
+  if (jogando || configAberta || resumoAberto) return false;
+  // 1.7.0: espera forcada (botao/atalho/celular) entra na hora,
+  // sem depender do timer nem da config do descanso automatico.
+  if (forcada) return true;
+  return !!(cfg.descanso && idleSegundos != null &&
+    idleSegundos >= (cfg.descanso_minutos || 5) * 60);
 }
 // Diagnostico de atividade (so nas Configuracoes): ultima
 // atividade ha Xs e de qual fonte, e se ha controle conectado.
@@ -1110,6 +1145,24 @@ function textoClima(clima) {
     extras.push("atualizado há " + Math.round(clima.idade_segundos / 60) + " min");
   if (extras.length) texto += " <small>(" + extras.join(" · ") + ")</small>";
   return texto;
+}
+// 1.7.0: segunda linha do clima — minima/maxima de hoje, chance
+// de chuva do dia e as proximas 3 horas. Sem dado = "" (some).
+function textoClimaExtra(clima) {
+  if (!clima) return "";
+  const partes = [];
+  if (clima.minima_c != null && clima.maxima_c != null)
+    partes.push("hoje " + num(clima.minima_c) + "°–" + num(clima.maxima_c) + "°");
+  if (clima.chuva_hoje_percent != null)
+    partes.push("chuva " + num(clima.chuva_hoje_percent) + "%");
+  for (const h of (clima.proximas || []).slice(0, 3)) {
+    if (h.hora == null || h.temperatura_c == null) continue;
+    let bloco = String(h.hora).padStart(2, "0") + "h " + num(h.temperatura_c) + "°";
+    if (h.chuva_percent != null && h.chuva_percent >= 30)
+      bloco += " (" + num(h.chuva_percent) + "%)";
+    partes.push(bloco);
+  }
+  return partes.join(" · ");
 }
 function frametimeMs(fps) {
   return fps != null && fps > 0 ? 1000 / fps : null;
@@ -1195,6 +1248,31 @@ function escalaFrametime(tetoAtual, maior, segundosCalmo) {
 // no PC do Marcio o WebView2 reporta movimento reduzido (efeitos
 // visuais personalizados) e a animacao que ele pediu nunca
 // ligava. Quem nao quer animacao desliga nas Configuracoes.
+// 1.7.0: taxa de desenho adaptativa. Jogando com a GPU saturada
+// (>=95% por 3 leituras de 1s), desce um degrau (20 -> 10 -> 5
+// desenhos/s) para o painel nao roubar FPS do jogo; GPU abaixo
+// de 85% por 10 leituras sobe um degrau (histerese, nao danca).
+// Fora do jogo volta a 20 na hora. A config "Animacoes fluidas"
+// continua mandando: desligada, nem o motor roda.
+const TAXAS_DESENHO = [20, 10, 5];
+function proximaTaxaDesenho(estado) {
+  let {taxa, altas, baixas} = estado;
+  if (!estado.jogando) return {taxa: 20, altas: 0, baixas: 0};
+  const i = TAXAS_DESENHO.indexOf(taxa);
+  const idx = i < 0 ? 0 : i;
+  if (estado.gpuUso != null && estado.gpuUso >= 95) {
+    altas++; baixas = 0;
+    if (altas >= 3 && idx < TAXAS_DESENHO.length - 1)
+      return {taxa: TAXAS_DESENHO[idx + 1], altas: 0, baixas: 0};
+  } else if (estado.gpuUso != null && estado.gpuUso < 85) {
+    baixas++; altas = 0;
+    if (baixas >= 10 && idx > 0)
+      return {taxa: TAXAS_DESENHO[idx - 1], altas: 0, baixas: 0};
+  } else {
+    altas = 0; baixas = 0;
+  }
+  return {taxa: TAXAS_DESENHO[idx], altas, baixas};
+}
 function animacaoDeveRodar(estado) {
   return !!(estado.ligada && estado.rafDisponivel &&
             estado.visivel &&
@@ -1396,7 +1474,23 @@ function framesParaGrafico() {
 const anim = {raf: 0, ultimoDesenho: 0, ultimoSecundario: 0,
               ultimoRotulo: 0, teto: 20, calmoDesde: 0, marcasStutter: [],
               ultimoRafEm: null, vigia: 0, reserva: 0, erros: 0,
-              ultimoErro: ""};
+              ultimoErro: "", taxa: 20, altas: 0, baixas: 0};
+// 1.7.0: avalia a taxa adaptativa a cada snapshot (1s).
+function avaliarTaxaAdaptativa(s) {
+  const jogando = document.body.classList.contains("modo-jogo") && !mjPrevia;
+  const novo = proximaTaxaDesenho({
+    taxa: anim.taxa, altas: anim.altas, baixas: anim.baixas,
+    jogando, gpuUso: s.gpu ? s.gpu.usage_percent : null,
+  });
+  anim.taxa = novo.taxa; anim.altas = novo.altas; anim.baixas = novo.baixas;
+}
+function textoAnimacao() {
+  if (cfg.animacoes_fluidas === false)
+    return "Animações desligadas nas Configurações (desenho de 1s).";
+  if (anim.taxa < 20)
+    return "Animações a " + anim.taxa + " desenhos/s (reduzido: GPU saturada jogando; volta a 20 fora do jogo).";
+  return "Animações a 20 desenhos/s (reduz sozinho se a GPU saturar jogando).";
+}
 function movimentoReduzido() {
   try {
     return !!(window.matchMedia &&
@@ -1532,8 +1626,9 @@ function animLoop(agora, viaRaf) {
   // Teto de ~20 desenhos/s (medido no PC do Marcio: 60fps =
   // 56% de um nucleo, 30fps = 49%, antes das animacoes 14,6%;
   // o custo e compositing do WebView com a GPU saturada pelo
-  // jogo, nao a conta do grafico). Secundarios a ~5fps.
-  if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 50) {
+  // jogo, nao a conta do grafico). 1.7.0: com a GPU saturada
+  // jogando, a taxa desce para 10 ou 5/s (proximaTaxaDesenho).
+  if (anim.ultimoDesenho && agora - anim.ultimoDesenho < 1000 / anim.taxa) {
     pedirRaf();
     return;
   }
@@ -1550,7 +1645,7 @@ function animLoop(agora, viaRaf) {
   // rodape e segue tentando no proximo quadro.
   try {
     if (document.body.classList.contains("modo-jogo")) desenharFrameTime(agora);
-    if (agora - anim.ultimoSecundario >= 200) {
+    if (agora - anim.ultimoSecundario >= Math.max(200, 4000 / anim.taxa)) {
       anim.ultimoSecundario = agora;
       desenharCargas(agora);
     }
@@ -1570,6 +1665,8 @@ function estadoMotorTexto() {
   if (cfg.animacoes_fluidas === false) return "animações desligadas";
   if (_descansoAberto || _dimAtual >= 50) return "animações pausadas";
   if (anim.erros > 0) return "animação com erro: " + anim.ultimoErro;
+  if (anim.taxa < 20)
+    return "gráficos rolando (" + anim.taxa + "fps, GPU saturada)";
   if (anim.reserva) return "gráficos rolando (reserva 30fps)";
   return "gráficos rolando";
 }
@@ -1650,7 +1747,7 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            noturno_intensidade_percent: 25, escurecer_parado: true,
            escurecer_parado_minutos: 5, escurecer_parado_intensidade_percent: 50,
            pixel_shift: true, descanso: true, descanso_minutos: 5,
-           descanso_padrao_5min: true,
+           descanso_padrao_5min: true, atalho_espera: "ctrl+alt+d",
            animacoes_fluidas: true, restante_pc_w: 45,
            eficiencia_fonte_percent: 87, incluir_monitores: false,
            monitores_w: 75};
@@ -1697,7 +1794,7 @@ function preencherCfg() {
   $("cfg-avisos").checked = !!cfg.avisos;
   $("cfg-som").checked = !!cfg.som_aviso;
   $("cfg-celular").checked = !!cfg.celular_ligado;
-  $("cfg-senha").value = cfg.celular_senha || "";
+  $("cfg-atalho-espera").value = cfg.atalho_espera || "ctrl+alt+d";
   $("cfg-modo-jogo").checked = cfg.modo_jogo !== false;
   $("cfg-mj-layout").value = layoutValido(cfg.modo_jogo_layout);
   $("cfg-silenciar-disco-e").checked = !!cfg.silenciar_aviso_temp_disco_e;
@@ -1723,7 +1820,9 @@ async function mostrarQr() {
     if (st.ligado && st.url) {
       $("qr-area").style.display = "flex";
       $("qr-url").textContent = st.url;
-      $("qr-erro").textContent = "Depois de abrir, digite a senha do celular.";
+      $("qr-pin").textContent = st.pin || "------";
+      $("qr-erro").textContent =
+        "O PIN só aparece aqui na telinha. Celular pareado fica lembrado por 30 dias.";
       $("qr-svg").innerHTML = await invoke("phone_qr");
     } else if (st.erro) {
       $("qr-area").style.display = "flex";
@@ -1753,7 +1852,7 @@ async function salvarCfg() {
     avisos: $("cfg-avisos").checked,
     som_aviso: $("cfg-som").checked,
     celular_ligado: $("cfg-celular").checked,
-    celular_senha: $("cfg-senha").value,
+    atalho_espera: $("cfg-atalho-espera").value,
     modo_jogo: $("cfg-modo-jogo").checked,
     modo_jogo_layout: layoutValido($("cfg-mj-layout").value),
     silenciar_aviso_temp_disco_e: $("cfg-silenciar-disco-e").checked,
@@ -1788,6 +1887,15 @@ async function salvarCfg() {
     $("qr-erro").textContent = "Erro ao salvar: " + e;
   }
 }
+$("btn-novo-pin").addEventListener("click", async () => {
+  try {
+    await invoke("celular_novo_pin");
+    await carregarCfg();
+    await mostrarQr();
+    $("qr-erro").textContent =
+      "PIN novo gerado: celulares pareados foram desconectados.";
+  } catch (e) { $("qr-erro").textContent = "Erro: " + e; }
+});
 $("btn-config").addEventListener("click", abrirCfg);
 $("cfg-fechar").addEventListener("click", fecharCfg);
 $("cfg-salvar").addEventListener("click", salvarCfg);
@@ -2060,6 +2168,11 @@ $("resumo-sessao").addEventListener("click", fecharResumo);
 
 // ---- Protecao da telinha + tela de descanso (1.4.0 itens 8/10) ----
 let _dimAtual = -1, _descansoAberto = false, _descansoSuprimidoAte = 0;
+// 1.7.0: espera forcada (botao/atalho/celular). _idleMaxForcada
+// guarda o maior idle desde que forcou: atividade de verdade
+// derruba o idle (mouse/teclado/controle zeram), e e essa queda
+// que acorda — o timer de minutos nao acorda a espera forcada.
+let _esperaForcada = false, _idleMaxForcada = null, _esperaAviso = null;
 let _climaVisivel = null, _consumoVisivel = null, _ultimaBuscaClima = 0;
 let _intervaloBuscaClima = 60000;
 async function buscarClimaDescanso() {
@@ -2069,6 +2182,10 @@ async function buscarClimaDescanso() {
     const texto = textoClima(clima);
     const el = $("descanso-clima");
     el.innerHTML = texto;
+    const extra = textoClimaExtra(clima);
+    const elExtra = $("descanso-clima-extra");
+    elExtra.textContent = extra;
+    elExtra.style.display = extra ? "block" : "none";
     const visivel = !!texto;
     // Sem linha ainda (cache frio): repede em 5 s ate aparecer,
     // em vez de esperar 60 s (era o buraco do print sem clima).
@@ -2097,13 +2214,46 @@ function atualizarRelogioDescanso() {
 }
 function fecharDescansoManual() {
   // Clique/tecla na telinha sai na hora e nao volta por 1 min
-  // (a interacao tambem zera o idle do Windows).
+  // (a interacao tambem zera o idle do Windows). Tambem limpa a
+  // espera forcada no Rust (1.7.0).
   _descansoSuprimidoAte = Date.now() + 60000;
+  if (_esperaForcada) {
+    _esperaForcada = false;
+    _idleMaxForcada = null;
+    invoke("espera_acordar").catch(() => {});
+  }
   if (_descansoAberto) {
     _descansoAberto = false;
     $("descanso").classList.remove("aberto");
   }
 }
+// 1.7.0: consulta o estado da espera 2x/s e reporta o jogo
+// (prioridade do jogo tambem para comando do celular/atalho).
+setInterval(async () => {
+  try {
+    const jogando = document.body.classList.contains("modo-jogo") && !mjPrevia;
+    const e = JSON.parse(await invoke("espera_status", {jogando}));
+    if (e.forcada && !_esperaForcada) _idleMaxForcada = null;
+    _esperaForcada = !!e.forcada;
+    if (e.aviso !== _esperaAviso) {
+      _esperaAviso = e.aviso;
+      $("espera-status").textContent = e.aviso || "";
+    }
+  } catch (err) { /* sem leitura: o tick de 1s continua valendo */ }
+}, 500);
+$("btn-espera-agora").addEventListener("click", async () => {
+  try {
+    const jogando = document.body.classList.contains("modo-jogo") && !mjPrevia;
+    await invoke("espera_status", {jogando});
+    const e = JSON.parse(await invoke("espera_agora"));
+    _esperaForcada = !!e.forcada;
+    _idleMaxForcada = null;
+    $("espera-status").textContent = e.aviso || "";
+    if (e.forcada) fecharCfg(); // a espera entra ao fechar as Configuracoes
+  } catch (err) {
+    $("espera-status").textContent = "Erro: " + err;
+  }
+});
 function avaliarProtecaoEDescanso(s) {
   const f = s.fps || {};
   const jogando = !!(f.game_name && f.fps != null && f.fps >= 15);
@@ -2113,8 +2263,9 @@ function avaliarProtecaoEDescanso(s) {
   const configAberta = $("config").classList.contains("aberto");
   const mostrar = descansoDeveMostrar(
     cfg, jogando, idle, configAberta,
-    $("resumo-sessao").classList.contains("aberto")) &&
-    Date.now() > _descansoSuprimidoAte;
+    $("resumo-sessao").classList.contains("aberto"),
+    _esperaForcada) &&
+    (_esperaForcada || Date.now() > _descansoSuprimidoAte);
   const intensidade = intensidadeEscurecimento(
     cfg, new Date().getHours(), jogando, idle, cargaBaixa, configAberta, mostrar);
   if (intensidade !== _dimAtual) {
@@ -2153,14 +2304,22 @@ $("descanso").addEventListener("click", fecharDescansoManual);
 // 250 ms para acordar na hora com mouse/teclado/controle, sem
 // esperar o tick de 1s. Com as Configuracoes abertas, alimenta
 // o diagnostico de atividade. Fora disso, nao pede nada.
-let _atividadeTextoAtual = null;
+let _atividadeTextoAtual = null, _animacaoTextoAtual = null;
 setInterval(async () => {
   const configAberta = $("config").classList.contains("aberto");
   if (!_descansoAberto && !configAberta) return;
   if (_descansoAberto) atualizarRelogioDescanso();
   try {
     const a = JSON.parse(await invoke("atividade_status"));
-    if (_descansoAberto && a.idle_segundos != null &&
+    if (_descansoAberto && _esperaForcada && a.idle_segundos != null) {
+      // Espera forcada: so acorda com atividade de verdade, que
+      // derruba o idle unificado. O timer nao acorda.
+      if (_idleMaxForcada != null && a.idle_segundos < _idleMaxForcada - 2) {
+        fecharDescansoManual();
+      } else if (_idleMaxForcada == null || a.idle_segundos > _idleMaxForcada) {
+        _idleMaxForcada = a.idle_segundos;
+      }
+    } else if (_descansoAberto && a.idle_segundos != null &&
         a.idle_segundos < (cfg.descanso_minutos || 5) * 60) {
       _descansoAberto = false;
       $("descanso").classList.remove("aberto");
@@ -2170,6 +2329,11 @@ setInterval(async () => {
       if (texto !== _atividadeTextoAtual) {
         _atividadeTextoAtual = texto;
         $("atividade-diagnostico").textContent = texto;
+      }
+      const textoAnim = textoAnimacao();
+      if (textoAnim !== _animacaoTextoAtual) {
+        _animacaoTextoAtual = textoAnim;
+        $("animacao-diagnostico").textContent = textoAnim;
       }
     }
   } catch (e) { /* sem leitura: o tick de 1s continua valendo */ }
@@ -2305,8 +2469,9 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.6.3 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.7.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
+  avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);
   atualizarMotorAnimacao();
@@ -2348,7 +2513,8 @@ const CFG_RELER_CHAVES = ["tema", "modo_jogo", "modo_jogo_layout",
   "protecao_noturna", "noturno_inicio_hora", "noturno_fim_hora",
   "noturno_intensidade_percent", "escurecer_parado",
   "escurecer_parado_minutos", "escurecer_parado_intensidade_percent",
-  "pixel_shift", "descanso", "descanso_minutos", "animacoes_fluidas"];
+  "pixel_shift", "descanso", "descanso_minutos", "animacoes_fluidas",
+  "atalho_espera"];
 setInterval(async () => {
   if ($("config").classList.contains("aberto")) return;
   try {

@@ -783,6 +783,11 @@ pub struct Config {
     /// customizado e preservado, e depois do marcador ate um
     /// 10 escolhido de proposito fica.
     pub descanso_padrao_5min: bool,
+    /// 1.7.0: atalho global de teclado para entrar/sair da espera
+    /// agora: "ctrl+alt+d" (padrao), "ctrl+alt+r", "ctrl+shift+d"
+    /// ou "nenhum". Combinacoes com Ctrl+Alt/Shift nao conflitam
+    /// com teclas de jogo.
+    pub atalho_espera: String,
     /// 1.5.0: animacoes fluidas (graficos rolando via
     /// requestAnimationFrame). Desligada volta ao desenho de 1s.
     pub animacoes_fluidas: bool,
@@ -830,6 +835,7 @@ impl Default for Config {
             descanso: true,
             descanso_minutos: 5,
             descanso_padrao_5min: true,
+            atalho_espera: "ctrl+alt+d".into(),
             animacoes_fluidas: true,
             restante_pc_w: 45.0,
             eficiencia_fonte_percent: 87.0,
@@ -961,6 +967,11 @@ pub fn parse_config(text: &str) -> Config {
             }
         },
         descanso_padrao_5min: true,
+        atalho_espera: cfg_str(text, "atalho_espera")
+            .filter(|v| {
+                ["ctrl+alt+d", "ctrl+alt+r", "ctrl+shift+d", "nenhum"].contains(&v.as_str())
+            })
+            .unwrap_or_else(|| d.atalho_espera.clone()),
         animacoes_fluidas: cfg_bool(text, "animacoes_fluidas")
             .unwrap_or(d.animacoes_fluidas),
         restante_pc_w: cfg_num(text, "restante_pc_w")
@@ -979,7 +990,7 @@ pub fn parse_config(text: &str) -> Config {
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -1008,12 +1019,72 @@ pub fn format_config(c: &Config) -> String {
         c.descanso,
         c.descanso_minutos,
         c.descanso_padrao_5min,
+        json_escape(&c.atalho_espera),
         c.animacoes_fluidas,
         c.restante_pc_w,
         c.eficiencia_fonte_percent,
         c.incluir_monitores,
         c.monitores_w,
     )
+}
+
+// ---------------------------------------------------------------------------
+// Espera manual (1.7.0 item 1): "entrar em espera agora" pelo
+// botao das Configuracoes, pelo atalho de teclado ou pelo
+// celular. A espera forcada NAO e acordada pelo timer de idle:
+// so por atividade de verdade (a tela detecta a queda do idle),
+// pelo comando de acordar ou pelo atalho de novo. Jogo aberto
+// continua tendo prioridade: pedir espera jogando e recusado
+// com aviso claro, e se um jogo abrir com a espera forcada, ela
+// sai sozinha.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EstadoEspera {
+    pub forcada: bool,
+    /// Ultimo estado de jogo que a tela reportou (1x/s).
+    pub jogando: bool,
+    /// Aviso para mostrar (ex.: recusa durante o jogo).
+    pub aviso: Option<String>,
+}
+
+impl EstadoEspera {
+    /// Pede a espera agora. Jogando: recusa com aviso, sem entrar.
+    pub fn pedir_espera(&mut self) -> Result<(), String> {
+        if self.jogando {
+            let aviso =
+                "Jogo aberto: a espera não entra por cima do jogo.".to_string();
+            self.aviso = Some(aviso.clone());
+            return Err(aviso);
+        }
+        self.forcada = true;
+        self.aviso = None;
+        Ok(())
+    }
+
+    pub fn acordar(&mut self) {
+        self.forcada = false;
+        self.aviso = None;
+    }
+
+    /// Atalho de teclado: entra se nao esta, sai se esta.
+    pub fn alternar(&mut self) -> Result<(), String> {
+        if self.forcada {
+            self.acordar();
+            Ok(())
+        } else {
+            self.pedir_espera()
+        }
+    }
+
+    /// A tela reporta o jogo 1x/s; jogo abrindo derruba a espera
+    /// forcada (prioridade do jogo, igual ao descanso normal).
+    pub fn registrar_jogando(&mut self, jogando: bool) {
+        self.jogando = jogando;
+        if jogando {
+            self.forcada = false;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1456,6 +1527,7 @@ mod tests {
             descanso: false,
             descanso_minutos: 20,
             descanso_padrao_5min: true,
+            atalho_espera: "ctrl+alt+r".into(),
             animacoes_fluidas: false,
             restante_pc_w: 60.0,
             eficiencia_fonte_percent: 90.0,
@@ -1489,6 +1561,37 @@ mod tests {
         assert_eq!(f.noturno_inicio_hora, 23);
         assert_eq!(f.noturno_intensidade_percent, 70);
         assert_eq!(f.descanso_minutos, 1);
+    }
+
+    #[test]
+    fn espera_manual_e_prioridade_do_jogo() {
+        let mut e = EstadoEspera::default();
+        assert!(e.pedir_espera().is_ok() && e.forcada);
+        // Timer nao acorda: so acordar/alternar/atividade (tela).
+        e.acordar();
+        assert!(!e.forcada);
+        assert!(e.alternar().is_ok() && e.forcada);
+        assert!(e.alternar().is_ok() && !e.forcada);
+        // Jogando: recusa com aviso claro e nao entra.
+        e.registrar_jogando(true);
+        let erro = e.pedir_espera().unwrap_err();
+        assert!(erro.contains("Jogo aberto"), "{erro}");
+        assert!(!e.forcada && e.aviso.is_some());
+        // Jogo abrindo com a espera forcada: ela sai sozinha.
+        e.registrar_jogando(false);
+        assert!(e.pedir_espera().is_ok() && e.forcada);
+        e.registrar_jogando(true);
+        assert!(!e.forcada);
+        // Atalho da config: padrao e valores invalidos.
+        assert_eq!(Config::default().atalho_espera, "ctrl+alt+d");
+        assert_eq!(
+            parse_config("{\"atalho_espera\": \"banana\"}").atalho_espera,
+            "ctrl+alt+d"
+        );
+        assert_eq!(
+            parse_config("{\"atalho_espera\": \"nenhum\"}").atalho_espera,
+            "nenhum"
+        );
     }
 
     #[test]

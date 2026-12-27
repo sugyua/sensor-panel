@@ -16,6 +16,34 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.7.0 — espera agora, celular com QR+PIN, clima completo
+
+- **Entrar em espera agora**: botão nas Configurações, atalho
+  global de teclado (**Ctrl+Alt+D**, configurável) e pelo
+  celular. A espera forçada não é acordada pelo timer — só por
+  atividade (mouse/teclado/controle), pelo comando de acordar
+  ou pelo atalho de novo. Com jogo aberto, o comando é recusado
+  com aviso claro (o jogo continua tendo prioridade).
+- **Celular de verdade**: ligue "Controle pelo celular" nas
+  Configurações e aparece um **QR code na telinha** + um **PIN
+  de 6 dígitos** só nela. Aponte a câmera do iPhone (mesmo
+  Wi-Fi), abra a página, digite o PIN uma vez — o celular fica
+  lembrado por 30 dias — e adicione à Tela de Início pelo
+  Safari. Da página: sensores ao vivo, espera agora/acordar,
+  minutos da espera, animações, layout do modo jogo, tema e
+  verificar atualização. Só rede local, lista branca de
+  comandos, 401 sem PIN/sessão, 5 PINs errados bloqueiam por
+  1 min, e "Gerar novo PIN" desconecta os celulares pareados.
+  Servidor desligado por padrão; se o Windows perguntar do
+  Firewall, permita só em redes privadas.
+- **Clima completo na espera**: além do atual, mínima/máxima de
+  hoje, chance de chuva do dia e as próximas 3 horas, na mesma
+  busca de 15 em 15 min.
+- **Animação adaptativa**: jogando com a GPU saturada (≥95%),
+  os gráficos descem de 20 para 10 e 5 desenhos/s para o painel
+  não roubar FPS do jogo, e voltam a 20 fora do jogo. A taxa
+  atual aparece nas Configurações.
+
 ## Novidades da 1.6.3 — clima de verdade na espera
 
 - A linha do clima da tela de descanso agora aparece de verdade:
