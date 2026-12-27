@@ -32,6 +32,10 @@
 //! 1.8.0: grafico da conta de luz (7 dias + mes) no painel e no
 //! celular, comparativo de sessoes (hoje vs media) + exportar
 //! JSON/CSV, alertas ntfy com limites editaveis e VRAM.
+//! 1.9.0: paginas de widgets na espera (agenda local opcional,
+//! views do canal com cache/idade, musica do player), perfis
+//! por jogo (layout + limites) e saude dos discos com
+//! tendencia dos registros diarios proprios.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -40,6 +44,9 @@ use sensor_core::atualizacao::{self, ReleaseInfo};
 use sensor_core::collector::Collector;
 use sensor_core::energia::EnergyLog;
 use sensor_core::clima::{self, ClimaCache};
+use sensor_core::discos;
+use sensor_core::perfis::{self, PerfilJogo};
+use sensor_core::widgets::{self, CanalCache};
 use sensor_core::phone::{
     lan_ip, AcaoCelular, AcaoProvider, ExportProvider, PhoneServer, SnapshotProvider,
 };
@@ -109,6 +116,15 @@ struct AppState {
     /// Ultimo recado dos alertas (1.8.0) para a pagina do celular
     /// mostrar (ex.: resultado do teste). Nunca leva o topico.
     alerta_status: Arc<Mutex<Option<String>>>,
+    /// Views do canal (1.9.0 item 7), cache 6 h persistido.
+    canal: Arc<Mutex<CanalCache>>,
+    /// Perfis por jogo (1.9.0 item 8), perfis-jogos.json.
+    perfis: Arc<Mutex<Vec<PerfilJogo>>>,
+    /// Ultimo jogo detectado pelo coletor (criar perfil em 1
+    /// clique no painel/celular mesmo entre snapshots).
+    jogo_atual: Arc<Mutex<Option<String>>>,
+    /// Saude dos discos (1.9.0 item 9), atualizada no coletor.
+    discos_saude: Arc<Mutex<Vec<discos::SaudeDisco>>>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -291,7 +307,7 @@ fn controle_estado_json(
         None => "null".into(),
     };
     format!(
-        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{},\"alerta_ligado\":{},\"alerta_temp_c\":{},\"alerta_vram_percent\":{},\"alerta_disco_percent\":{},\"alerta_status\":{}}}",
+        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{},\"alerta_ligado\":{},\"alerta_temp_c\":{},\"alerta_vram_percent\":{},\"alerta_disco_percent\":{},\"alerta_status\":{},\"espera_pagina_segundos\":{},\"espera_pagina_agenda\":{},\"espera_pagina_canal\":{},\"espera_pagina_musica\":{},\"disco_aviso_dias\":{}}}",
         config.modo_jogo,
         json_escape(&config.modo_jogo_layout),
         json_escape(&config.tema),
@@ -307,6 +323,11 @@ fn controle_estado_json(
         config.alerta_vram_percent,
         config.alerta_disco_percent,
         alerta_status_json,
+        config.espera_pagina_segundos,
+        config.espera_pagina_agenda,
+        config.espera_pagina_canal,
+        config.espera_pagina_musica,
+        config.disco_aviso_dias,
     )
 }
 
@@ -411,6 +432,153 @@ fn get_clima(state: tauri::State<'_, AppState>) -> String {
     }
 }
 
+
+fn canal_path() -> PathBuf {
+    exe_dir().join("canal.json")
+}
+
+fn perfis_path() -> PathBuf {
+    exe_dir().join("perfis-jogos.json")
+}
+
+fn discos_path() -> PathBuf {
+    exe_dir().join("discos-historico.json")
+}
+
+fn hoje_str() -> String {
+    let (ano, mes, dia) = sensor_core::win::local_date();
+    format!("{ano:04}-{mes:02}-{dia:02}")
+}
+
+/// Busca as views do canal se o cache pedir (6 h; falha espera
+/// 30 min). Thread de fundo: a pagina publica e pesada e a tela
+/// nunca espera por ela. Sucesso persiste em canal.json.
+fn buscar_canal_se_preciso(cache: &Arc<Mutex<CanalCache>>) {
+    {
+        let mut c = cache.lock().unwrap();
+        if !c.precisa_buscar(agora_unix()) {
+            return;
+        }
+        c.buscando = true;
+    }
+    let resultado = widgets::buscar_canal(agora_unix());
+    let mut c = cache.lock().unwrap();
+    if c.registrar(resultado, agora_unix()) {
+        if let Some(salvo) = c.salvo_json() {
+            let _ = std::fs::write(canal_path(), salvo);
+        }
+    }
+}
+
+/// Widgets da espera (1.9.0 item 7): agenda do agenda.json local
+/// (sem arquivo = pagina ausente, nada inventado), canal do
+/// cache com idade e musica do player tocando. So le as fontes
+/// das paginas ligadas na config.
+#[tauri::command]
+fn get_espera_widgets(state: tauri::State<'_, AppState>) -> String {
+    let config = state.config.lock().unwrap().clone();
+    if config.espera_pagina_canal {
+        let cache = state.canal.clone();
+        std::thread::spawn(move || buscar_canal_se_preciso(&cache));
+    }
+    let agenda_texto = if config.espera_pagina_agenda {
+        std::fs::read_to_string(exe_dir().join("agenda.json")).ok()
+    } else {
+        None
+    };
+    let agenda_disponivel = agenda_texto.is_some();
+    let eventos = agenda_texto
+        .as_deref()
+        .map(|texto| widgets::agenda_de_hoje(&widgets::parse_agenda(texto), &hoje_str()))
+        .unwrap_or_default();
+    let canal = if config.espera_pagina_canal {
+        state.canal.lock().unwrap().atual(agora_unix()).cloned()
+    } else {
+        None
+    };
+    let musica = if config.espera_pagina_musica {
+        widgets::musica_tocando()
+    } else {
+        None
+    };
+    widgets::widgets_json(agenda_disponivel, &eventos, canal.as_ref(), agora_unix(), musica.as_ref())
+}
+
+fn salvar_perfis(perfis: &[PerfilJogo]) {
+    let _ = std::fs::write(perfis_path(), perfis::perfis_json(perfis, None));
+}
+
+/// Cria/atualiza o perfil do jogo atual com o layout e os
+/// limites que estao valendo na config (1 clique). Sem jogo
+/// detectado, nao cria nada.
+fn criar_perfil_do_jogo_atual(
+    perfis: &Arc<Mutex<Vec<PerfilJogo>>>,
+    jogo_atual: &Arc<Mutex<Option<String>>>,
+    config: &Config,
+) -> bool {
+    let Some(jogo) = jogo_atual.lock().unwrap().clone() else {
+        return false;
+    };
+    let mut lista = perfis.lock().unwrap();
+    perfis::upsert(
+        &mut lista,
+        PerfilJogo {
+            jogo,
+            layout: config.modo_jogo_layout.clone(),
+            alerta_temp_c: config.alerta_temp_c,
+            alerta_vram_percent: config.alerta_vram_percent,
+            alerta_disco_percent: config.alerta_disco_percent,
+        },
+    );
+    salvar_perfis(&lista);
+    true
+}
+
+/// Perfis por jogo (1.9.0 item 8) para as Configuracoes: lista
+/// + jogo atual detectado.
+#[tauri::command]
+fn get_perfis(state: tauri::State<'_, AppState>) -> String {
+    perfis::perfis_json(
+        &state.perfis.lock().unwrap(),
+        state.jogo_atual.lock().unwrap().as_deref(),
+    )
+}
+
+#[tauri::command]
+fn perfil_criar_atual(state: tauri::State<'_, AppState>) -> String {
+    let config = state.config.lock().unwrap().clone();
+    criar_perfil_do_jogo_atual(&state.perfis, &state.jogo_atual, &config);
+    get_perfis(state)
+}
+
+/// Salva a lista editada nas Configuracoes (layout/limites por
+/// perfil). Parse tolerante: perfil invalido cai fora, nunca
+/// quebra o arquivo.
+#[tauri::command]
+fn perfil_salvar_lista(state: tauri::State<'_, AppState>, text: String) -> String {
+    let lista = perfis::parse_perfis(&text);
+    salvar_perfis(&lista);
+    *state.perfis.lock().unwrap() = lista;
+    get_perfis(state)
+}
+
+#[tauri::command]
+fn perfil_excluir(state: tauri::State<'_, AppState>, jogo: String) -> String {
+    {
+        let mut lista = state.perfis.lock().unwrap();
+        perfis::remover(&mut lista, &jogo);
+        salvar_perfis(&lista);
+    }
+    get_perfis(state)
+}
+
+/// Saude dos discos (1.9.0 item 9) para as Configuracoes.
+#[tauri::command]
+fn get_discos(state: tauri::State<'_, AppState>) -> String {
+    let aviso = state.config.lock().unwrap().disco_aviso_dias;
+    discos::saude_json(&state.discos_saude.lock().unwrap(), aviso)
+}
+
 /// Liga/desliga o servidor do celular conforme a config atual.
 /// Senha vazia ao ligar = gera uma e grava na config (a tela mostra).
 fn sync_phone(state: &AppState) {
@@ -454,11 +622,30 @@ fn sync_phone(state: &AppState) {
     });
     let resumo: SnapshotProvider = Arc::new(resumo_celular_json);
     let energia: SnapshotProvider = Arc::new(energia_celular_json);
+    // 1.9.0: saude dos discos e perfis para a pagina pareada.
+    let discos_estado = state.discos_saude.clone();
+    let config_discos = state.config.clone();
+    let discos: SnapshotProvider = Arc::new(move || {
+        discos::saude_json(
+            &discos_estado.lock().unwrap(),
+            config_discos.lock().unwrap().disco_aviso_dias,
+        )
+    });
+    let perfis_estado = state.perfis.clone();
+    let jogo_estado = state.jogo_atual.clone();
+    let perfis: SnapshotProvider = Arc::new(move || {
+        perfis::perfis_json(
+            &perfis_estado.lock().unwrap(),
+            jogo_estado.lock().unwrap().as_deref(),
+        )
+    });
     let exportar: ExportProvider = Arc::new(exportar_sessoes);
     let config_acao = state.config.clone();
     let update_acao = state.update.clone();
     let espera_acao = state.espera.clone();
     let alerta_status_acao = state.alerta_status.clone();
+    let perfis_acao = state.perfis.clone();
+    let jogo_acao = state.jogo_atual.clone();
     let acao: AcaoProvider = Arc::new(move |acao: AcaoCelular| {
         match acao {
             AcaoCelular::VerificarAtualizacao => {
@@ -495,6 +682,26 @@ fn sync_phone(state: &AppState) {
                 };
                 *alerta_status_acao.lock().unwrap() = Some(recado);
             }
+            // 1.9.0 item 8: perfis pelo celular pareado.
+            AcaoCelular::PerfilCriarAtual => {
+                let config = config_acao.lock().unwrap().clone();
+                criar_perfil_do_jogo_atual(&perfis_acao, &jogo_acao, &config);
+            }
+            AcaoCelular::PerfilExcluir(jogo) => {
+                let mut lista = perfis_acao.lock().unwrap();
+                perfis::remover(&mut lista, &jogo);
+                salvar_perfis(&lista);
+            }
+            AcaoCelular::PerfilLayout(jogo, layout) => {
+                let mut lista = perfis_acao.lock().unwrap();
+                if let Some(perfil) = lista
+                    .iter_mut()
+                    .find(|pf| perfis::chave_jogo(&pf.jogo) == perfis::chave_jogo(&jogo))
+                {
+                    perfil.layout = layout;
+                    salvar_perfis(&lista);
+                }
+            }
             outra => {
                 let mut c = config_acao.lock().unwrap();
                 match outra {
@@ -515,6 +722,11 @@ fn sync_phone(state: &AppState) {
                     AcaoCelular::AlertaTemp(v) => c.alerta_temp_c = v,
                     AcaoCelular::AlertaVram(v) => c.alerta_vram_percent = v,
                     AcaoCelular::AlertaDisco(v) => c.alerta_disco_percent = v,
+                    AcaoCelular::EsperaPaginaSegundos(s) => c.espera_pagina_segundos = s,
+                    AcaoCelular::PaginaAgenda(ligar) => c.espera_pagina_agenda = ligar,
+                    AcaoCelular::PaginaCanal(ligar) => c.espera_pagina_canal = ligar,
+                    AcaoCelular::PaginaMusica(ligar) => c.espera_pagina_musica = ligar,
+                    AcaoCelular::DiscoAvisoDias(d) => c.disco_aviso_dias = d,
                     _ => {}
                 }
                 save_config_file(&c);
@@ -536,6 +748,8 @@ fn sync_phone(state: &AppState) {
         controle,
         resumo,
         energia,
+        discos,
+        perfis,
         exportar,
         acao,
         Some(exe_dir().join("celular-sessoes.json")),
@@ -1121,10 +1335,22 @@ fn main() {
     // propria; o coletor e o diagnostico leem o mesmo estado.
     let atividade = sensor_core::atividade::nova_atividade_compartilhada();
     sensor_core::win::iniciar_monitor_controle(atividade.clone());
+    // 1.9.0: estado compartilhado entre coletor, tela e celular.
+    let perfis_compartilhados: Arc<Mutex<Vec<PerfilJogo>>> = Arc::new(Mutex::new(
+        std::fs::read_to_string(exe_dir().join("perfis-jogos.json"))
+            .map(|texto| perfis::parse_perfis(&texto))
+            .unwrap_or_default(),
+    ));
+    let jogo_atual_compartilhado: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let discos_saude_compartilhada: Arc<Mutex<Vec<discos::SaudeDisco>>> =
+        Arc::new(Mutex::new(Vec::new()));
     let (tx, rx) = std::sync::mpsc::channel::<Pedido>();
     {
         let config_coletor = config_compartilhada.clone();
         let atividade_coletor = atividade.clone();
+        let perfis_coletor = perfis_compartilhados.clone();
+        let jogo_coletor = jogo_atual_compartilhado.clone();
+        let discos_coletor = discos_saude_compartilhada.clone();
         std::thread::spawn(move || {
             let mut collector = Collector::new();
             collector.set_atividade(atividade_coletor);
@@ -1166,6 +1392,12 @@ fn main() {
                 let _ = std::fs::write(&consumo_path, energia.to_json());
             }
             let mut alertas = AlertState::default();
+            // 1.9.0 item 9: registros diarios dos discos (comeca
+            // agora; tendencia so com dias suficientes).
+            let discos_registros_path = exe_dir().join("discos-historico.json");
+            let mut discos_registros = std::fs::read_to_string(&discos_registros_path)
+                .map(|texto| discos::parse_registros(&texto))
+                .unwrap_or_default();
             let mut ultima_amostra: Option<std::time::Instant> = None;
             let mut ultimo_tick = std::time::Instant::now();
             let mut ultimo_salvar_consumo = std::time::Instant::now();
@@ -1176,7 +1408,8 @@ fn main() {
                                  records: &mut Records,
                                  energia: &mut EnergyLog,
                                  alertas: &mut AlertState,
-                                 ultima_amostra: &mut Option<std::time::Instant>|
+                                 ultima_amostra: &mut Option<std::time::Instant>,
+                                 discos_registros: &mut Vec<discos::RegistroDisco>|
              -> String {
                 let now = agora_unix();
                 if records.update(snapshot, now) {
@@ -1196,16 +1429,31 @@ fn main() {
                 // Alerta no celular: so com o recurso ligado e topico
                 // gerado; envio em thread propria para nao travar o
                 // coletor se a internet estiver lenta.
-                let (ligado, topico, limites) = {
+                // 1.9.0 item 8: jogo atual + limites do perfil
+                // dele (sem perfil, valem os da config).
+                *jogo_coletor.lock().unwrap() = snapshot.fps.game_name.clone();
+                let (ligado, topico, limites, aviso_dias) = {
                     let c = config_coletor.lock().unwrap();
-                    (
-                        c.alerta_celular_ligado && !c.alerta_topico.is_empty(),
-                        c.alerta_topico.clone(),
-                        alerta::LimitesAlerta {
+                    let perfil = snapshot
+                        .fps
+                        .game_name
+                        .as_deref()
+                        .and_then(|jogo| {
+                            perfis::perfil_para(&perfis_coletor.lock().unwrap(), jogo).cloned()
+                        });
+                    let limites = match &perfil {
+                        Some(pf) => pf.limites(),
+                        None => alerta::LimitesAlerta {
                             temp_c: c.alerta_temp_c,
                             vram_percent: c.alerta_vram_percent,
                             disco_percent: c.alerta_disco_percent,
                         },
+                    };
+                    (
+                        c.alerta_celular_ligado && !c.alerta_topico.is_empty(),
+                        c.alerta_topico.clone(),
+                        limites,
+                        c.disco_aviso_dias,
                     )
                 };
                 for alerta in alertas.avaliar(snapshot, ligado, limites) {
@@ -1214,6 +1462,26 @@ fn main() {
                         let _ = alerta::enviar(&topico, &alerta);
                     });
                 }
+                // 1.9.0 item 9: registra o dia, calcula a saude e
+                // avalia o aviso de tendencia (so dispara com os
+                // alertas ja ligados por ele; nada liga sozinho).
+                if discos::registrar(discos_registros, &snapshot.disks, &hoje_str()) {
+                    let _ = std::fs::write(
+                        &discos_registros_path,
+                        discos::registros_json(discos_registros),
+                    );
+                }
+                let saude = discos::saude(discos_registros, &snapshot.disks);
+                for alerta in alertas.avaliar_extras(
+                    discos::alertas_tendencia(&saude, aviso_dias),
+                    ligado,
+                ) {
+                    let topico = topico.clone();
+                    std::thread::spawn(move || {
+                        let _ = alerta::enviar(&topico, &alerta);
+                    });
+                }
+                *discos_coletor.lock().unwrap() = saude;
                 let mut json = snapshot_to_json(snapshot);
                 json.pop(); // tira o } final e encaixa recordes + energia
                 json.push_str(&format!(
@@ -1253,6 +1521,7 @@ fn main() {
                             &mut energia,
                             &mut alertas,
                             &mut ultima_amostra,
+                            &mut discos_registros,
                         );
                         let _ = resposta.send(json);
                     }
@@ -1286,6 +1555,7 @@ fn main() {
                                 &mut energia,
                                 &mut alertas,
                                 &mut ultima_amostra,
+                                &mut discos_registros,
                             );
                         }
                     }
@@ -1333,6 +1603,14 @@ fn main() {
         atividade,
         espera: Arc::new(Mutex::new(EstadoEspera::default())),
         alerta_status: Arc::new(Mutex::new(None)),
+        canal: Arc::new(Mutex::new(CanalCache::com_salvo(
+            std::fs::read_to_string(canal_path())
+                .ok()
+                .and_then(|texto| widgets::parse_canal_salvo(&texto)),
+        ))),
+        perfis: perfis_compartilhados,
+        jogo_atual: jogo_atual_compartilhado,
+        discos_saude: discos_saude_compartilhada,
     };
     iniciar_atalho_espera(state.config.clone(), state.espera.clone());
     // Clima (1.6.3): busca ao abrir e renova a cada 15 min em
@@ -1345,6 +1623,20 @@ fn main() {
         std::thread::spawn(move || loop {
             buscar_clima_se_preciso(&cache);
             std::thread::sleep(std::time::Duration::from_secs(30));
+        });
+    }
+
+    // Canal (1.9.0): confere o cache a cada minuto; a busca em
+    // si respeita 6 h (falha: 30 min) e so roda com a pagina
+    // ligada na config. Sem martelar a pagina publica.
+    {
+        let cache = state.canal.clone();
+        let config = state.config.clone();
+        std::thread::spawn(move || loop {
+            if config.lock().unwrap().espera_pagina_canal {
+                buscar_canal_se_preciso(&cache);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(60));
         });
     }
 
@@ -1372,6 +1664,12 @@ fn main() {
             alerta_qr,
             alerta_teste,
             exportar_historico,
+            get_espera_widgets,
+            get_perfis,
+            perfil_criar_atual,
+            perfil_salvar_lista,
+            perfil_excluir,
+            get_discos,
             update_status,
             update_check,
             update_apply,
@@ -1520,6 +1818,11 @@ mod tests {
         assert!(j.contains("\"alerta_vram_percent\":95"), "{j}");
         assert!(j.contains("\"alerta_disco_percent\":92"), "{j}");
         assert!(j.contains("\"alerta_status\":\"Teste enviado.\""), "{j}");
+        // 1.9.0: paginas da espera + aviso de disco vao ao celular.
+        assert!(j.contains("\"espera_pagina_segundos\":15"), "{j}");
+        assert!(j.contains("\"espera_pagina_agenda\":false"), "{j}");
+        assert!(j.contains("\"espera_pagina_canal\":true"), "{j}");
+        assert!(j.contains("\"disco_aviso_dias\":30"), "{j}");
     }
 
     #[test]

@@ -17,6 +17,8 @@
 //!   GET  /api/resumo  ultima sessao + historico (1.4.0 item 9)
 //!   GET  /api/energia grafico da conta de luz (1.8.0 item 4)
 //!   GET  /api/exportar.json|.csv sessoes (1.8.0 item 5)
+//!   GET  /api/discos  saude/tendencia dos discos (1.9.0 item 9)
+//!   GET  /api/perfis  perfis por jogo (1.9.0 item 8)
 //!   POST /api/acao    acao da LISTA BRANCA (1.4.0 item 9)
 //!   GET  /sair        encerra a sessao
 //!
@@ -60,6 +62,18 @@ pub enum AcaoCelular {
     AlertaVram(f64),
     AlertaDisco(f64),
     AlertaTeste,
+    /// 1.9.0 item 7: paginas de widgets da espera.
+    EsperaPaginaSegundos(u32),
+    PaginaAgenda(bool),
+    PaginaCanal(bool),
+    PaginaMusica(bool),
+    /// 1.9.0 item 9: avisar se o disco enche dentro de X dias.
+    DiscoAvisoDias(u32),
+    /// 1.9.0 item 8: perfis por jogo (criar do jogo atual usa o
+    /// layout/limites atuais da config; excluir/layout por jogo).
+    PerfilCriarAtual,
+    PerfilExcluir(String),
+    PerfilLayout(String, String),
 }
 
 /// Conteudo de download autenticado (exportar sessoes, 1.8.0):
@@ -112,6 +126,36 @@ pub fn parse_acao(body: &str) -> Option<AcaoCelular> {
             .filter(|t| (50.0..=100.0).contains(t))
             .map(AcaoCelular::AlertaDisco),
         ("alerta_teste", _) => Some(AcaoCelular::AlertaTeste),
+        ("espera_pagina_segundos", v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|s| (5..=120).contains(s))
+            .map(AcaoCelular::EsperaPaginaSegundos),
+        ("pagina_agenda", "ligar") => Some(AcaoCelular::PaginaAgenda(true)),
+        ("pagina_agenda", "desligar") => Some(AcaoCelular::PaginaAgenda(false)),
+        ("pagina_canal", "ligar") => Some(AcaoCelular::PaginaCanal(true)),
+        ("pagina_canal", "desligar") => Some(AcaoCelular::PaginaCanal(false)),
+        ("pagina_musica", "ligar") => Some(AcaoCelular::PaginaMusica(true)),
+        ("pagina_musica", "desligar") => Some(AcaoCelular::PaginaMusica(false)),
+        ("disco_aviso_dias", v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|d| (1..=365).contains(d))
+            .map(AcaoCelular::DiscoAvisoDias),
+        ("perfil_criar_atual", _) => Some(AcaoCelular::PerfilCriarAtual),
+        ("perfil_excluir", v) if !v.trim().is_empty() && v.len() <= 120 => {
+            Some(AcaoCelular::PerfilExcluir(v.to_string()))
+        }
+        ("perfil_layout", v) => v.rsplit_once('|').and_then(|(jogo, layout)| {
+            if !jogo.trim().is_empty()
+                && jogo.len() <= 120
+                && ["3cartoes", "fps", "fps-gpu", "completo"].contains(&layout)
+            {
+                Some(AcaoCelular::PerfilLayout(jogo.to_string(), layout.to_string()))
+            } else {
+                None
+            }
+        }),
         _ => None,
     }
 }
@@ -140,6 +184,8 @@ impl PhoneServer {
         controle: SnapshotProvider,
         resumo: SnapshotProvider,
         energia: SnapshotProvider,
+        discos: SnapshotProvider,
+        perfis: SnapshotProvider,
         exportar: ExportProvider,
         acao: AcaoProvider,
         sessoes_path: Option<PathBuf>,
@@ -161,7 +207,7 @@ impl PhoneServer {
                     let join = std::thread::spawn(move || {
                         serve(
                             listener, password, tarifa_kwh, provider, controle, resumo,
-                            energia, exportar, acao,
+                            energia, discos, perfis, exportar, acao,
                             stop_thread, sessions_thread, sessoes_path_thread,
                         )
                     });
@@ -406,7 +452,7 @@ a{{color:#60a5fa}}.ctl{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}.ct
 <div class='card'><div class='k'>FPS</div><div class='v' id='fps'>--</div></div>\
 <div class='card'><div class='k'>Memória</div><div class='v' id='ram'>--</div></div>\
 <div class='card'><div class='k'>Consumo (soma parcial)</div><div class='v' id='w'>--</div></div>\
-<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-espera' type='button'>Entrar em espera agora</button><button id='btn-acordar' type='button'>Acordar</button><select id='sel-minutos' aria-label='Minutos até a espera'><option value='1'>Espera após 1 min</option><option value='3'>Espera após 3 min</option><option value='5'>Espera após 5 min</option><option value='10'>Espera após 10 min</option><option value='15'>Espera após 15 min</option><option value='30'>Espera após 30 min</option></select><button id='btn-anim' type='button'>Animações</button><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Conta de luz — últimos 7 dias</div><div class='barras' id='energia-barras'></div><div id='energia-resumo'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Alertas no celular (ntfy)</div><div class='ctl'><button id='btn-alerta' type='button'>Alertas</button><select id='sel-alerta-temp' aria-label='Temperatura crítica'><option value='80'>Temp. crítica 80°C</option><option value='85'>Temp. crítica 85°C</option><option value='90'>Temp. crítica 90°C</option><option value='95'>Temp. crítica 95°C</option></select><select id='sel-alerta-vram' aria-label='VRAM no talo'><option value='90'>VRAM a partir de 90%</option><option value='95'>VRAM a partir de 95%</option><option value='97'>VRAM a partir de 97%</option><option value='99'>VRAM a partir de 99%</option></select><select id='sel-alerta-disco' aria-label='Disco enchendo'><option value='85'>Disco a partir de 85%</option><option value='90'>Disco a partir de 90%</option><option value='92'>Disco a partir de 92%</option><option value='95'>Disco a partir de 95%</option></select><button id='btn-alerta-teste' type='button'>Enviar teste</button></div><div id='alerta-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
+<div class='card'><div class='k'>Ping</div><div class='v' id='ping'>--</div></div></div><div class='card' style='margin-top:12px'><div class='k'>Controle do painel</div><div class='ctl'><button id='btn-espera' type='button'>Entrar em espera agora</button><button id='btn-acordar' type='button'>Acordar</button><select id='sel-minutos' aria-label='Minutos até a espera'><option value='1'>Espera após 1 min</option><option value='3'>Espera após 3 min</option><option value='5'>Espera após 5 min</option><option value='10'>Espera após 10 min</option><option value='15'>Espera após 15 min</option><option value='30'>Espera após 30 min</option></select><button id='btn-anim' type='button'>Animações</button><button id='btn-modo' type='button'>Modo jogo</button><select id='sel-layout' aria-label='Layout do modo jogo'><option value='3cartoes'>Layout: 3 cartões</option><option value='fps'>Layout: FPS gigante</option><option value='fps-gpu'>Layout: FPS + GPU</option><option value='completo'>Layout: completo</option></select><select id='sel-tema' aria-label='Tema'><option value='escuro'>Tema escuro</option><option value='claro'>Tema claro</option><option value='daltonico'>Tema daltônico</option></select><button id='btn-update' type='button'>Verificar atualização</button></div><div id='controle-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Conta de luz — últimos 7 dias</div><div class='barras' id='energia-barras'></div><div id='energia-resumo'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Alertas no celular (ntfy)</div><div class='ctl'><button id='btn-alerta' type='button'>Alertas</button><select id='sel-alerta-temp' aria-label='Temperatura crítica'><option value='80'>Temp. crítica 80°C</option><option value='85'>Temp. crítica 85°C</option><option value='90'>Temp. crítica 90°C</option><option value='95'>Temp. crítica 95°C</option></select><select id='sel-alerta-vram' aria-label='VRAM no talo'><option value='90'>VRAM a partir de 90%</option><option value='95'>VRAM a partir de 95%</option><option value='97'>VRAM a partir de 97%</option><option value='99'>VRAM a partir de 99%</option></select><select id='sel-alerta-disco' aria-label='Disco enchendo'><option value='85'>Disco a partir de 85%</option><option value='90'>Disco a partir de 90%</option><option value='92'>Disco a partir de 92%</option><option value='95'>Disco a partir de 95%</option></select><button id='btn-alerta-teste' type='button'>Enviar teste</button></div><div id='alerta-status'>carregando…</div></div><div class='card' style='margin-top:12px'><div class='k'>Páginas da espera (widgets)</div><div class='ctl'><select id='sel-pagina-segundos' aria-label='Tempo por página'><option value='5'>5s por página</option><option value='10'>10s por página</option><option value='15'>15s por página</option><option value='20'>20s por página</option><option value='30'>30s por página</option><option value='60'>60s por página</option></select><button id='btn-pagina-agenda' type='button'>Agenda</button><button id='btn-pagina-canal' type='button'>Canal</button><button id='btn-pagina-musica' type='button'>Música</button></div><div id='paginas-status' style='color:#8b96ab;font-size:13px;margin-top:10px;line-height:1.5'>Relógio/clima é sempre a página principal. Agenda só aparece com agenda.json ao lado do painel; canal usa a página pública com idade; música só com player tocando.</div></div><div class='card' style='margin-top:12px'><div class='k'>Perfis por jogo</div><div id='perfis-lista' style='font-size:15px;line-height:1.6;margin-top:6px'>carregando…</div><div class='ctl'><button id='btn-perfil-criar' type='button'>Criar perfil do jogo atual</button></div></div><div class='card' style='margin-top:12px'><div class='k'>Saúde dos discos</div><div id='discos-lista' style='font-size:15px;line-height:1.6;margin-top:6px'>carregando…</div><div class='ctl'><select id='sel-disco-aviso' aria-label='Avisar se encher em'><option value='7'>Avisar se encher em 7 dias</option><option value='14'>Avisar se encher em 14 dias</option><option value='30'>Avisar se encher em 30 dias</option><option value='60'>Avisar se encher em 60 dias</option><option value='90'>Avisar se encher em 90 dias</option></select></div></div><div class='card' style='margin-top:12px'><div class='k'>Última sessão de jogo</div><div id='resumo'>carregando…</div>\
 <div class='ctl'><a href='/api/exportar.json'><button type='button'>Exportar sessões (JSON)</button></a><a href='/api/exportar.csv'><button type='button'>Exportar sessões (CSV)</button></a></div><p style='color:#8b96ab;font-size:13px;margin-top:16px'>Para virar atalho: no Safari, Compartilhar → Adicionar à Tela de Início. Só funciona no mesmo Wi-Fi de casa.</p></div><script>const tarifa={tarifa_kwh};\
 const n=(v,d=0)=>v==null?'--':Number(v).toLocaleString('pt-BR',{{minimumFractionDigits:d,maximumFractionDigits:d}});\
 async function tick(){{try{{const r=await fetch('/api');if(r.status===401){{location.reload();return;}}\
@@ -418,7 +464,7 @@ ram.innerHTML=n(s.ram_used_percent)+'% <small>'+n(s.ram_used_gib,1)+' GB</small>
 w.innerHTML=s.power_pc_w==null?'--':n(s.power_pc_w)+' W <small>R$ '+n(s.power_pc_w/1000*tarifa,2)+'/h</small>';\
 ping.innerHTML=s.ping_ms==null?'--':n(s.ping_ms)+' <small>ms</small>';\
 sub.firstChild.textContent='atualizado '+new Date().toLocaleTimeString('pt-BR')+' · ';\
-}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;if(c.descanso_minutos)el('sel-minutos').value=String(c.descanso_minutos);el('btn-anim').textContent=c.animacoes_fluidas?'Animações: ligadas':'Animações: desligadas';el('btn-anim').dataset.valor=c.animacoes_fluidas?'desligar':'ligar';el('btn-espera').textContent=c.espera_forcada?'Em espera (toque em Acordar)':'Entrar em espera agora';el('btn-alerta').textContent=c.alerta_ligado?'Alertas: ligados':'Alertas: desligados';el('btn-alerta').dataset.valor=c.alerta_ligado?'desligar':'ligar';if(c.alerta_temp_c)el('sel-alerta-temp').value=String(Math.round(c.alerta_temp_c));if(c.alerta_vram_percent)el('sel-alerta-vram').value=String(Math.round(c.alerta_vram_percent));if(c.alerta_disco_percent)el('sel-alerta-disco').value=String(Math.round(c.alerta_disco_percent));el('alerta-status').textContent=c.alerta_status||(c.alerta_ligado?'Ligados. Assine pelo QR nas Configurações do painel (app ntfy) para receber.':'Desligados. Ligue aqui e assine pelo QR nas Configurações do painel.');el('controle-status').textContent=(c.aviso_espera?c.aviso_espera+' · ':'')+(c.espera_forcada?'Painel em espera agora. · ':'')+'Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-espera').addEventListener('click',()=>acao('espera_agora',''));el('btn-acordar').addEventListener('click',()=>acao('acordar',''));el('sel-minutos').addEventListener('change',e=>acao('descanso_minutos',e.target.value));el('btn-anim').addEventListener('click',()=>acao('animacoes',el('btn-anim').dataset.valor));el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-alerta').addEventListener('click',()=>acao('alerta',el('btn-alerta').dataset.valor));el('sel-alerta-temp').addEventListener('change',e=>acao('alerta_temp',e.target.value));el('sel-alerta-vram').addEventListener('change',e=>acao('alerta_vram',e.target.value));el('sel-alerta-disco').addEventListener('change',e=>acao('alerta_disco',e.target.value));el('btn-alerta-teste').addEventListener('click',()=>acao('alerta_teste',''));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(u.hist_media_fps_medio!=null)linhas.push('Hoje vs sua média ('+u.hist_sessoes_anteriores+' sessões): FPS '+n(u.fps_medio)+' vs '+n(u.hist_media_fps_medio)+' · 1% low '+n(u.one_percent_low)+' vs '+n(u.hist_media_one_percent_low)+' · GPU máx '+n(u.gpu_temp_max_c)+'°C vs '+n(u.hist_media_gpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)+' vs R$ '+n(u.hist_media_custo_rs,2));else if(u.hist_primeira_sessao)linhas.push('Primeira sessão registrada deste jogo.');else if(u.hist_sessoes_anteriores!=null)linhas.push('Comparativo: faltam sessões deste jogo para a média (precisa de 2 anteriores; tem '+u.hist_sessoes_anteriores+').');if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}async function carregarEnergia(){{try{{const r=await fetch('/api/energia');if(!r.ok)return;const e=await r.json();const dias=e.ultimos_7_dias||[];const max=Math.max(0.001,...dias.map(d=>d.kwh||0));el('energia-barras').innerHTML=dias.map(d=>{{const rot=d.data.slice(8,10)+'/'+d.data.slice(5,7);if(d.kwh==null)return '<div class=\'barra vazia\'><b>--</b><i style=\'height:2px\'></i><span>'+rot+'</span></div>';const h=Math.max(3,Math.round(d.kwh/max*62));return '<div class=\'barra\'><b>R$ '+n(d.kwh*tarifa,2)+'</b><i style=\'height:'+h+'px\'></i><span>'+rot+'</span></div>';}}).join('');el('energia-resumo').textContent='Mês até aqui: '+n(e.mes_calendario_kwh,2)+' kWh · R$ '+n((e.mes_calendario_kwh||0)*tarifa,2)+(e.mes_media_dia_kwh!=null?' · média R$ '+n(e.mes_media_dia_kwh*tarifa,2)+'/dia ('+e.mes_dias_com_dado+' dia(s) com registro)':' · sem dia com registro no mês')+'. Dia sem barra = sem registro, não é zero medido.';}}catch(e){{}}}}carregarControle();carregarResumo();carregarEnergia();</script></body></html>"
+}}catch(e){{}}}}tick();setInterval(tick,2000);const el=id=>document.getElementById(id);function mostrarControle(c){{el('btn-modo').textContent=c.modo_jogo?'Desligar modo jogo':'Ligar modo jogo';el('btn-modo').dataset.valor=c.modo_jogo?'desligar':'ligar';el('sel-layout').value=c.layout;el('sel-tema').value=c.tema;if(c.descanso_minutos)el('sel-minutos').value=String(c.descanso_minutos);el('btn-anim').textContent=c.animacoes_fluidas?'Animações: ligadas':'Animações: desligadas';el('btn-anim').dataset.valor=c.animacoes_fluidas?'desligar':'ligar';el('btn-espera').textContent=c.espera_forcada?'Em espera (toque em Acordar)':'Entrar em espera agora';el('btn-alerta').textContent=c.alerta_ligado?'Alertas: ligados':'Alertas: desligados';el('btn-alerta').dataset.valor=c.alerta_ligado?'desligar':'ligar';if(c.alerta_temp_c)el('sel-alerta-temp').value=String(Math.round(c.alerta_temp_c));if(c.alerta_vram_percent)el('sel-alerta-vram').value=String(Math.round(c.alerta_vram_percent));if(c.alerta_disco_percent)el('sel-alerta-disco').value=String(Math.round(c.alerta_disco_percent));el('alerta-status').textContent=c.alerta_status||(c.alerta_ligado?'Ligados. Assine pelo QR nas Configurações do painel (app ntfy) para receber.':'Desligados. Ligue aqui e assine pelo QR nas Configurações do painel.');if(c.espera_pagina_segundos)el('sel-pagina-segundos').value=String(c.espera_pagina_segundos);const pg=(id,lig,nome)=>{{el(id).textContent=nome+': '+(lig?'ligada':'desligada');el(id).dataset.valor=lig?'desligar':'ligar';}};pg('btn-pagina-agenda',c.espera_pagina_agenda,'Agenda');pg('btn-pagina-canal',c.espera_pagina_canal,'Canal');pg('btn-pagina-musica',c.espera_pagina_musica,'Música');if(c.disco_aviso_dias)el('sel-disco-aviso').value=String(c.disco_aviso_dias);el('controle-status').textContent=(c.aviso_espera?c.aviso_espera+' · ':'')+(c.espera_forcada?'Painel em espera agora. · ':'')+'Versão '+c.versao+(c.atualizacao_disponivel?' · atualização '+c.atualizacao_disponivel+' disponível (aplicar é clique no PC)':c.verificando_atualizacao?' · verificando atualização…':' · nenhuma atualização conhecida');}}async function carregarControle(){{try{{const r=await fetch('/api/controle');if(r.ok)mostrarControle(await r.json());}}catch(e){{}}}}async function acao(nome,valor){{try{{const r=await fetch('/api/acao',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},body:'acao='+encodeURIComponent(nome)+'&valor='+encodeURIComponent(valor||'')}});if(r.ok)mostrarControle(await r.json());else el('controle-status').textContent='Ação recusada pelo painel.';}}catch(e){{}}}}el('btn-espera').addEventListener('click',()=>acao('espera_agora',''));el('btn-acordar').addEventListener('click',()=>acao('acordar',''));el('sel-minutos').addEventListener('change',e=>acao('descanso_minutos',e.target.value));el('btn-anim').addEventListener('click',()=>acao('animacoes',el('btn-anim').dataset.valor));el('btn-modo').addEventListener('click',()=>acao('modo_jogo',el('btn-modo').dataset.valor));el('sel-layout').addEventListener('change',e=>acao('layout',e.target.value));el('sel-tema').addEventListener('change',e=>acao('tema',e.target.value));el('btn-alerta').addEventListener('click',()=>acao('alerta',el('btn-alerta').dataset.valor));el('sel-alerta-temp').addEventListener('change',e=>acao('alerta_temp',e.target.value));el('sel-alerta-vram').addEventListener('change',e=>acao('alerta_vram',e.target.value));el('sel-alerta-disco').addEventListener('change',e=>acao('alerta_disco',e.target.value));el('btn-alerta-teste').addEventListener('click',()=>acao('alerta_teste',''));el('btn-update').addEventListener('click',async()=>{{await acao('verificar_atualizacao','');setTimeout(carregarControle,4000);}});async function carregarResumo(){{try{{const r=await fetch('/api/resumo');if(!r.ok)return;const d=await r.json();const u=d.ultima_sessao;if(!u){{el('resumo').textContent='Nenhuma sessão registrada ainda.';return;}}const linhas=[String(u.jogo||'').replace(/\\.exe$/i,''),'Tempo: '+Math.round((u.duracao_segundos||0)/60)+' min · FPS médio '+n(u.fps_medio)+' · 1% low '+n(u.one_percent_low)+' · 0,1% low '+n(u.zero_one_percent_low),'GPU máx '+n(u.gpu_temp_max_c)+'°C · CPU máx '+n(u.cpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)];if(u.hist_media_fps_medio!=null)linhas.push('Hoje vs sua média ('+u.hist_sessoes_anteriores+' sessões): FPS '+n(u.fps_medio)+' vs '+n(u.hist_media_fps_medio)+' · 1% low '+n(u.one_percent_low)+' vs '+n(u.hist_media_one_percent_low)+' · GPU máx '+n(u.gpu_temp_max_c)+'°C vs '+n(u.hist_media_gpu_temp_max_c)+'°C · custo R$ '+n(u.custo_rs,2)+' vs R$ '+n(u.hist_media_custo_rs,2));else if(u.hist_primeira_sessao)linhas.push('Primeira sessão registrada deste jogo.');else if(u.hist_sessoes_anteriores!=null)linhas.push('Comparativo: faltam sessões deste jogo para a média (precisa de 2 anteriores; tem '+u.hist_sessoes_anteriores+').');if(d.historico&&d.historico.sessoes)linhas.push('Histórico: '+d.historico.sessoes.length+' sessão(ões) guardada(s).');el('resumo').textContent=linhas.join('\\n');}}catch(e){{}}}}async function carregarEnergia(){{try{{const r=await fetch('/api/energia');if(!r.ok)return;const e=await r.json();const dias=e.ultimos_7_dias||[];const max=Math.max(0.001,...dias.map(d=>d.kwh||0));el('energia-barras').innerHTML=dias.map(d=>{{const rot=d.data.slice(8,10)+'/'+d.data.slice(5,7);if(d.kwh==null)return '<div class=\'barra vazia\'><b>--</b><i style=\'height:2px\'></i><span>'+rot+'</span></div>';const h=Math.max(3,Math.round(d.kwh/max*62));return '<div class=\'barra\'><b>R$ '+n(d.kwh*tarifa,2)+'</b><i style=\'height:'+h+'px\'></i><span>'+rot+'</span></div>';}}).join('');el('energia-resumo').textContent='Mês até aqui: '+n(e.mes_calendario_kwh,2)+' kWh · R$ '+n((e.mes_calendario_kwh||0)*tarifa,2)+(e.mes_media_dia_kwh!=null?' · média R$ '+n(e.mes_media_dia_kwh*tarifa,2)+'/dia ('+e.mes_dias_com_dado+' dia(s) com registro)':' · sem dia com registro no mês')+'. Dia sem barra = sem registro, não é zero medido.';}}catch(e){{}}}}el('sel-pagina-segundos').addEventListener('change',e=>acao('espera_pagina_segundos',e.target.value));el('btn-pagina-agenda').addEventListener('click',()=>acao('pagina_agenda',el('btn-pagina-agenda').dataset.valor));el('btn-pagina-canal').addEventListener('click',()=>acao('pagina_canal',el('btn-pagina-canal').dataset.valor));el('btn-pagina-musica').addEventListener('click',()=>acao('pagina_musica',el('btn-pagina-musica').dataset.valor));el('sel-disco-aviso').addEventListener('change',async e=>{{await acao('disco_aviso_dias',e.target.value);carregarDiscos();}});el('btn-perfil-criar').addEventListener('click',async()=>{{await acao('perfil_criar_atual','');carregarPerfis();}});async function carregarDiscos(){{try{{const r=await fetch('/api/discos');if(!r.ok)return;const d=await r.json();el('discos-lista').innerHTML=(d.discos||[]).map(x=>{{const tend=x.gb_por_dia==null?'coletando dados ('+x.registros+' dia(s))':(x.dias_para_encher!=null?'enchendo '+n(x.gb_por_dia,1)+' GB/dia · enche em ~'+n(x.dias_para_encher)+' dias':'estável ('+n(x.gb_por_dia,2)+' GB/dia)');return '<div><b>'+String(x.mount).replace('\\\\','')+'</b> '+n(x.livre_gib)+' GB livres de '+n(x.total_gib)+' ('+n(x.usado_percent)+'% usado) · '+tend+'</div>';}}).join('')||'Sem disco detectado.';}}catch(e){{}}}}async function carregarPerfis(){{try{{const r=await fetch('/api/perfis');if(!r.ok)return;const d=await r.json();const atual=d.jogo_atual?String(d.jogo_atual).replace(/\\.exe$/i,''):null;let html=atual?'Jogo atual: <b>'+atual+'</b>':'Nenhum jogo detectado agora.';if(!(d.perfis||[]).length)html+='<br>Nenhum perfil ainda — jogo sem perfil usa o layout/limites padrão.';el('perfis-lista').innerHTML=html+(d.perfis||[]).map((pf,i)=>'<div style=\'margin-top:8px\'><b>'+String(pf.jogo).replace(/\\.exe$/i,'')+'</b> · temp '+n(pf.alerta_temp_c)+'°C · VRAM '+n(pf.alerta_vram_percent)+'% · disco '+n(pf.alerta_disco_percent)+'%<div class=\'ctl\'><select data-perfil-layout=\''+i+'\'><option value=\'3cartoes\'>3 cartões</option><option value=\'fps\'>FPS gigante</option><option value=\'fps-gpu\'>FPS + GPU</option><option value=\'completo\'>Completo</option></select><button type=\'button\' data-perfil-excluir=\''+i+'\'>Excluir</button></div></div>').join('');(d.perfis||[]).forEach((pf,i)=>{{const sel=el('perfis-lista').querySelector('[data-perfil-layout=\"'+i+'\"]');if(sel){{sel.value=pf.layout;sel.addEventListener('change',async()=>{{await acao('perfil_layout',pf.jogo+'|'+sel.value);carregarPerfis();}});}}const btn=el('perfis-lista').querySelector('[data-perfil-excluir=\"'+i+'\"]');if(btn)btn.addEventListener('click',async()=>{{await acao('perfil_excluir',pf.jogo);carregarPerfis();}});}});}}catch(e){{}}}}carregarControle();carregarResumo();carregarEnergia();carregarDiscos();carregarPerfis();</script></body></html>"
     )
 }
 
@@ -430,6 +476,8 @@ fn handle(
     controle: &SnapshotProvider,
     resumo: &SnapshotProvider,
     energia: &SnapshotProvider,
+    discos: &SnapshotProvider,
+    perfis: &SnapshotProvider,
     exportar: &ExportProvider,
     acao: &AcaoProvider,
     sessions: &Arc<Mutex<HashMap<String, u64>>>,
@@ -582,6 +630,20 @@ fn handle(
                 respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
             }
         }
+        ("GET", "/api/discos") => {
+            if authed {
+                respond(&mut stream, "200 OK", "application/json; charset=utf-8", &discos(), "");
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
+        ("GET", "/api/perfis") => {
+            if authed {
+                respond(&mut stream, "200 OK", "application/json; charset=utf-8", &perfis(), "");
+            } else {
+                respond(&mut stream, "401 Unauthorized", "application/json", "{\"erro\":\"sem sessao\"}", "");
+            }
+        }
         // Exportar sessoes (1.8.0): download so com sessao pareada.
         ("GET", "/api/exportar.json") | ("GET", "/api/exportar.csv") => {
             if authed {
@@ -638,6 +700,8 @@ fn serve(
     controle: SnapshotProvider,
     resumo: SnapshotProvider,
     energia: SnapshotProvider,
+    discos: SnapshotProvider,
+    perfis: SnapshotProvider,
     exportar: ExportProvider,
     acao: AcaoProvider,
     stop: Arc<AtomicBool>,
@@ -653,6 +717,8 @@ fn serve(
                 let controle = controle.clone();
                 let resumo = resumo.clone();
                 let energia = energia.clone();
+                let discos = discos.clone();
+                let perfis = perfis.clone();
                 let exportar = exportar.clone();
                 let acao = acao.clone();
                 let sessions = sessions.clone();
@@ -667,6 +733,8 @@ fn serve(
                         &controle,
                         &resumo,
                         &energia,
+                        &discos,
+                        &perfis,
                         &exportar,
                         &acao,
                         &sessions,
@@ -699,7 +767,7 @@ mod tests {
 
     fn providers_teste(
         acoes: Arc<Mutex<Vec<AcaoCelular>>>,
-    ) -> (SnapshotProvider, SnapshotProvider, SnapshotProvider, SnapshotProvider, ExportProvider, AcaoProvider) {
+    ) -> (SnapshotProvider, SnapshotProvider, SnapshotProvider, SnapshotProvider, SnapshotProvider, SnapshotProvider, ExportProvider, AcaoProvider) {
         let provider: SnapshotProvider = Arc::new(|| "{\"schema\":3}".to_string());
         let controle: SnapshotProvider = Arc::new(|| {
             "{\"modo_jogo\":true,\"layout\":\"3cartoes\",\"tema\":\"escuro\",\"versao\":\"1.4.0\",\"verificando_atualizacao\":false,\"atualizacao_disponivel\":null}"
@@ -722,7 +790,10 @@ mod tests {
                 "{\"sessoes\":[]}".to_string()
             }
         });
-        (provider, controle, resumo, energia, exportar, acao)
+        let discos: SnapshotProvider = Arc::new(|| "{\"aviso_dias\":30,\"discos\":[]}".to_string());
+        let perfis: SnapshotProvider =
+            Arc::new(|| "{\"jogo_atual\":null,\"perfis\":[]}".to_string());
+        (provider, controle, resumo, energia, discos, perfis, exportar, acao)
     }
 
     fn login(port: u16) -> String {
@@ -741,9 +812,9 @@ mod tests {
     #[test]
     fn servidor_exige_senha_e_serve_com_sessao() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes);
+        let (provider, controle, resumo, energia, discos, perfis, exportar, acao) = providers_teste(acoes);
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao, None,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, discos, perfis, exportar, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -783,9 +854,9 @@ mod tests {
     #[test]
     fn sem_senha_nao_liga() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes);
+        let (provider, controle, resumo, energia, discos, perfis, exportar, acao) = providers_teste(acoes);
         assert!(PhoneServer::start(
-            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, energia, exportar, acao, None
+            "127.0.0.1", 0, String::new(), 1.2298, provider, controle, resumo, energia, discos, perfis, exportar, acao, None
         )
         .is_err());
     }
@@ -826,6 +897,24 @@ mod tests {
         assert_eq!(parse_acao("acao=alerta_vram&valor=97"), Some(AcaoCelular::AlertaVram(97.0)));
         assert_eq!(parse_acao("acao=alerta_disco&valor=95"), Some(AcaoCelular::AlertaDisco(95.0)));
         assert_eq!(parse_acao("acao=alerta_teste"), Some(AcaoCelular::AlertaTeste));
+        // 1.9.0: paginas da espera, aviso de disco e perfis.
+        assert_eq!(
+            parse_acao("acao=espera_pagina_segundos&valor=20"),
+            Some(AcaoCelular::EsperaPaginaSegundos(20))
+        );
+        assert_eq!(parse_acao("acao=pagina_canal&valor=desligar"), Some(AcaoCelular::PaginaCanal(false)));
+        assert_eq!(parse_acao("acao=pagina_musica&valor=ligar"), Some(AcaoCelular::PaginaMusica(true)));
+        assert_eq!(parse_acao("acao=pagina_agenda&valor=ligar"), Some(AcaoCelular::PaginaAgenda(true)));
+        assert_eq!(parse_acao("acao=disco_aviso_dias&valor=45"), Some(AcaoCelular::DiscoAvisoDias(45)));
+        assert_eq!(parse_acao("acao=perfil_criar_atual"), Some(AcaoCelular::PerfilCriarAtual));
+        assert_eq!(
+            parse_acao("acao=perfil_excluir&valor=coroq-engine.exe"),
+            Some(AcaoCelular::PerfilExcluir("coroq-engine.exe".into()))
+        );
+        assert_eq!(
+            parse_acao("acao=perfil_layout&valor=coroq-engine.exe%7Cfps"),
+            Some(AcaoCelular::PerfilLayout("coroq-engine.exe".into(), "fps".into()))
+        );
         // Fora da lista branca: recusado, nunca repassado.
         for corpo in [
             "acao=layout&valor=banana",
@@ -842,6 +931,13 @@ mod tests {
             "acao=alerta_temp&valor=999",
             "acao=alerta_vram&valor=10",
             "acao=alerta_topico&valor=x",
+            "acao=espera_pagina_segundos&valor=1",
+            "acao=espera_pagina_segundos&valor=999",
+            "acao=pagina_canal&valor=talvez",
+            "acao=disco_aviso_dias&valor=0",
+            "acao=perfil_layout&valor=jogo%7Cbanana",
+            "acao=perfil_excluir&valor=",
+            "acao=perfil_salvar&valor=x",
             "valor=ligar",
             "",
         ] {
@@ -852,9 +948,9 @@ mod tests {
     #[test]
     fn controle_exige_sessao_e_nao_vaza_segredo() {
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, discos, perfis, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao, None,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, discos, perfis, exportar, acao, None,
         )
         .unwrap();
         let port = server.port;
@@ -924,9 +1020,9 @@ mod tests {
         let caminho = dir.join("celular-sessoes.json");
         let _ = std::fs::remove_file(&caminho);
         let acoes = Arc::new(Mutex::new(Vec::new()));
-        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, discos, perfis, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, discos, perfis, exportar, acao,
             Some(caminho.clone()),
         )
         .unwrap();
@@ -938,9 +1034,9 @@ mod tests {
         assert!(salvo.contains(&hash_token(&token)));
         server.stop();
         // Restart: mesma sessao continua valendo sem PIN de novo.
-        let (provider, controle, resumo, energia, exportar, acao) = providers_teste(acoes.clone());
+        let (provider, controle, resumo, energia, discos, perfis, exportar, acao) = providers_teste(acoes.clone());
         let server = PhoneServer::start(
-            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, exportar, acao,
+            "127.0.0.1", 0, "123456".into(), 1.2298, provider, controle, resumo, energia, discos, perfis, exportar, acao,
             Some(caminho.clone()),
         )
         .unwrap();

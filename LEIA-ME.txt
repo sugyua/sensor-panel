@@ -1,4 +1,4 @@
-Sensor Panel 1.8.0 — Rust
+Sensor Panel 1.9.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,22 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.9.0 — widgets na espera, perfis por jogo, discos
+  - Espera com páginas que giram: relógio/clima (principal),
+    agenda do dia, views do canal Histórias da Madrugada e
+    música tocando. Tempo por página e liga/desliga nas
+    Configurações e no celular. Sem dado real, a página some.
+    Agenda: só com agenda.json ao lado do painel (desligada por
+    padrão). Canal: página pública, cache de 6 h com idade.
+    Música: título do player aberto, só tocando.
+  - Perfis por jogo: layout do modo jogo e limites de alerta
+    automáticos por jogo, editáveis no painel e no celular;
+    sem perfil vale o padrão; criar do jogo atual em 1 clique.
+  - Saúde dos discos: livre por disco + tendência dos registros
+    diários (começa agora; 3+ dias para projetar, antes é
+    "coletando dados"). Aviso se encher dentro do limite
+    editável (30 dias), pelos alertas se já ligados.
 
 NOVIDADES DA 1.8.0 — conta de luz em gráfico, comparativo, alertas
   - Gráfico da conta de luz: barrinhas dos últimos 7 dias nas

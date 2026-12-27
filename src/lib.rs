@@ -9,10 +9,13 @@ pub mod alerta;
 pub mod atividade;
 pub mod atualizacao;
 pub mod clima;
+pub mod discos;
 pub mod collector;
 pub mod energia;
+pub mod perfis;
 pub mod phone;
 pub mod sessao;
+pub mod widgets;
 pub mod win;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -804,6 +807,17 @@ pub struct Config {
     pub eficiencia_fonte_percent: f64,
     pub incluir_monitores: bool,
     pub monitores_w: f64,
+    /// 1.9.0 item 7: paginas de widgets na espera. Tempo por
+    /// pagina e quais paginas entram na rotacao (relogio/clima e
+    /// sempre a principal). Agenda desligada por padrao (sem
+    /// fonte local sem login; agenda.json opcional ao lado do exe).
+    pub espera_pagina_segundos: u32,
+    pub espera_pagina_agenda: bool,
+    pub espera_pagina_canal: bool,
+    pub espera_pagina_musica: bool,
+    /// 1.9.0 item 9: avisar (alertas item 6) quando a tendencia
+    /// projeta o disco enchendo dentro destes dias.
+    pub disco_aviso_dias: u32,
 }
 
 impl Default for Config {
@@ -850,6 +864,11 @@ impl Default for Config {
             eficiencia_fonte_percent: 87.0,
             incluir_monitores: false,
             monitores_w: 75.0,
+            espera_pagina_segundos: 15,
+            espera_pagina_agenda: false,
+            espera_pagina_canal: true,
+            espera_pagina_musica: true,
+            disco_aviso_dias: 30,
         }
     }
 }
@@ -1003,12 +1022,24 @@ pub fn parse_config(text: &str) -> Config {
         monitores_w: cfg_num(text, "monitores_w")
             .map(|v| v.clamp(0.0, 500.0))
             .unwrap_or(d.monitores_w),
+        espera_pagina_segundos: cfg_num(text, "espera_pagina_segundos")
+            .map(|v| (v as i64).clamp(5, 120) as u32)
+            .unwrap_or(d.espera_pagina_segundos),
+        espera_pagina_agenda: cfg_bool(text, "espera_pagina_agenda")
+            .unwrap_or(d.espera_pagina_agenda),
+        espera_pagina_canal: cfg_bool(text, "espera_pagina_canal")
+            .unwrap_or(d.espera_pagina_canal),
+        espera_pagina_musica: cfg_bool(text, "espera_pagina_musica")
+            .unwrap_or(d.espera_pagina_musica),
+        disco_aviso_dias: cfg_num(text, "disco_aviso_dias")
+            .map(|v| (v as i64).clamp(1, 365) as u32)
+            .unwrap_or(d.disco_aviso_dias),
     }
 }
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"alerta_temp_c\": {},\n  \"alerta_vram_percent\": {},\n  \"alerta_disco_percent\": {},\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"alerta_temp_c\": {},\n  \"alerta_vram_percent\": {},\n  \"alerta_disco_percent\": {},\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {},\n  \"espera_pagina_segundos\": {},\n  \"espera_pagina_agenda\": {},\n  \"espera_pagina_canal\": {},\n  \"espera_pagina_musica\": {},\n  \"disco_aviso_dias\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -1046,6 +1077,11 @@ pub fn format_config(c: &Config) -> String {
         c.eficiencia_fonte_percent,
         c.incluir_monitores,
         c.monitores_w,
+        c.espera_pagina_segundos,
+        c.espera_pagina_agenda,
+        c.espera_pagina_canal,
+        c.espera_pagina_musica,
+        c.disco_aviso_dias,
     )
 }
 
@@ -1557,6 +1593,11 @@ mod tests {
             eficiencia_fonte_percent: 90.0,
             incluir_monitores: true,
             monitores_w: 80.0,
+            espera_pagina_segundos: 20,
+            espera_pagina_agenda: true,
+            espera_pagina_canal: false,
+            espera_pagina_musica: false,
+            disco_aviso_dias: 45,
         };
         assert_eq!(parse_config(&format_config(&c)), c);
         // Lixo/ausente = padroes (celular desligado, tarifa 1,2298).

@@ -127,6 +127,24 @@ impl AlertState {
             candidatos.push((a, usado < limites.disco_percent - 2.0));
         }
 
+        self.filtrar(candidatos)
+    }
+
+    /// Alertas extras ja montados (1.9.0: tendencia de disco),
+    /// mesmo anti-spam/rearme dos demais. Desligado = nada, sem
+    /// acumular estado.
+    pub fn avaliar_extras(
+        &mut self,
+        candidatos: Vec<(Alerta, bool)>,
+        ligado: bool,
+    ) -> Vec<Alerta> {
+        if !ligado {
+            return Vec::new();
+        }
+        self.filtrar(candidatos)
+    }
+
+    fn filtrar(&mut self, candidatos: Vec<(Alerta, bool)>) -> Vec<Alerta> {
         let mut enviar = Vec::new();
         for (alerta, normalizou) in candidatos {
             if normalizou {

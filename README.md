@@ -16,6 +16,30 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.9.0 — widgets na espera, perfis por jogo, discos
+
+- **Páginas de widgets na espera**: a tela de descanso gira entre
+  relógio/clima (principal, sempre), agenda do dia, views do
+  canal Histórias da Madrugada e música tocando — tempo por
+  página e páginas ligadas/desligadas nas Configurações e no
+  celular. Fontes honestas: página sem dado real some da rotação.
+  Agenda só com `agenda.json` local ao lado do painel (desligada
+  por padrão, sem login novo); canal pela página pública com
+  cache de 6 h e idade rotulada; música pelo título do player
+  aberto (Spotify/VLC/etc.), só tocando. Atividade acorda igual
+  e o jogo continua tendo prioridade.
+- **Perfis por jogo**: layout do modo jogo e limites de alerta
+  automáticos por jogo detectado, editáveis nas Configurações e
+  no celular; jogo sem perfil usa o padrão. Criar perfil a
+  partir do jogo atual em 1 clique (copia layout/limites atuais).
+- **Saúde dos discos**: espaço livre por disco com tendência de
+  enchimento dos registros diários próprios
+  (`discos-historico.json`, começa a registrar na 1.9.0).
+  Tendência só com 3+ dias — antes, "coletando dados". Aviso
+  quando a projeção enche dentro do limite editável (padrão
+  30 dias), pelos alertas do celular se já estiverem ligados.
+  Visível nas Configurações e na página do celular.
+
 ## Novidades da 1.8.0 — conta de luz em gráfico, comparativo, alertas
 
 - **Gráfico da conta de luz**: barrinhas dos últimos 7 dias nas

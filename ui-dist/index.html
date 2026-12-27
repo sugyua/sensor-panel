@@ -488,6 +488,35 @@
   #descanso-consumo { font-size: clamp(1rem, min(8vh, 5vw), 2.6rem);
                       margin-top: .25em; font-variant-numeric: tabular-nums; }
   #descanso-consumo small { color: var(--muted); font-size: .7em; }
+  /* 1.9.0 item 7: paginas de widgets na espera. O relogio segue
+     dominante na pagina dele; nas outras, o widget ocupa a tela
+     e os pontinhos mostram onde esta na rotacao. */
+  #descanso-widget { display: none; }
+  #descanso-conteudo.pagina-widget #descanso-relogio,
+  #descanso-conteudo.pagina-widget #descanso-data,
+  #descanso-conteudo.pagina-widget #descanso-clima,
+  #descanso-conteudo.pagina-widget #descanso-clima-extra,
+  #descanso-conteudo.pagina-widget #descanso-consumo { display: none !important; }
+  #descanso-conteudo.pagina-widget #descanso-widget { display: block; }
+  #descanso-widget-titulo { font-size: clamp(1rem, min(8vh, 5vw), 2.4rem);
+    color: var(--muted); font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; }
+  #descanso-widget-corpo { font-size: clamp(1.6rem, min(20vh, 9vw), 6rem);
+    font-weight: 800; line-height: 1.15; margin-top: .2em;
+    font-variant-numeric: tabular-nums; white-space: pre-line; }
+  #descanso-widget-corpo small { display: block; font-size: .42em;
+    color: var(--muted); font-weight: 600; margin-top: .3em; }
+  #descanso-paginas { margin-top: .8rem; color: var(--muted);
+    font-size: 1.1rem; letter-spacing: .5em; }
+  #descanso-paginas b { color: var(--text); }
+  /* 1.9.0 itens 8/9: linhas de perfis e saude dos discos. */
+  #perfis-lista, #discos-lista { grid-column: 1 / -1; display: flex;
+    flex-direction: column; gap: .45rem; }
+  .perfil-linha, .disco-linha { display: flex; flex-wrap: wrap;
+    align-items: center; gap: .5rem; }
+  .perfil-linha b, .disco-linha b { min-width: 9rem; }
+  .perfil-linha input { width: 4.2rem; }
+  .disco-linha span { color: var(--muted); }
   /* 1.5.0: animacoes fluidas. Fade curto nas trocas de tela e
      barras acompanhando o tick de 1s sem tranco. Desligavel nas
      Configuracoes (body.sem-animacao). 1.5.3: a config manda
@@ -644,11 +673,16 @@
     <div id="descanso-clima" style="display:none"></div>
     <div id="descanso-clima-extra" style="display:none"></div>
     <div id="descanso-consumo" style="display:none"></div>
+    <div id="descanso-widget">
+      <div id="descanso-widget-titulo"></div>
+      <div id="descanso-widget-corpo"></div>
+    </div>
+    <div id="descanso-paginas" style="display:none"></div>
   </div>
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.8.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.9.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -743,6 +777,25 @@
         <option value="ctrl+shift+d">Ctrl+Shift+D</option>
         <option value="nenhum">Nenhum</option>
       </select></label>
+    <label>Espera: segundos por página (widgets)
+      <input type="number" id="cfg-pagina-segundos" min="5" max="120" step="1"></label>
+    <label>Espera: página da agenda do dia
+      <input type="checkbox" id="cfg-pagina-agenda"></label>
+    <label>Espera: página do canal (views)
+      <input type="checkbox" id="cfg-pagina-canal"></label>
+    <label>Espera: página da música tocando
+      <input type="checkbox" id="cfg-pagina-musica"></label>
+    <p class="dica">Na espera, as páginas giram no tempo acima:
+      relógio/clima (principal, sempre), agenda, canal e música.
+      Página sem dado real some da rotação — nada é inventado.
+      Agenda: desligada por padrão porque não há fonte local sem
+      login novo; para usar, crie um agenda.json ao lado do painel
+      com [{"hora":"14:00","titulo":"..."}] (data opcional
+      "AAAA-MM-DD"; sem data vale todo dia) e ligue aqui. Canal:
+      views da página pública do Histórias da Madrugada, cache de
+      6 h com a idade rotulada. Música: título do player aberto
+      (Spotify/VLC/etc.), só quando está tocando. Também dá para
+      ligar/desligar e mudar o tempo pelo celular pareado.</p>
     <div class="linha-acao">
       <button id="btn-espera-agora">Entrar em espera agora</button>
       <span id="espera-status"></span>
@@ -767,7 +820,7 @@
       clima some e o resto continua. Tudo aqui é desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.8.0.</span>
+      <span id="update-status">Versão atual 1.9.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -788,6 +841,31 @@
     </div>
     <p class="dica">Grava o histórico de sessões na pasta exportacoes, ao lado
       do painel. Pelo celular pareado também dá para baixar.</p>
+    <div class="secao">Perfis por jogo</div>
+    <div class="linha-acao">
+      <span id="perfil-jogo-atual">Jogo atual: conferindo…</span>
+      <button id="btn-perfil-criar">Criar perfil do jogo atual</button>
+    </div>
+    <div id="perfis-lista"></div>
+    <div class="linha-acao">
+      <button id="btn-perfis-salvar">Salvar perfis</button>
+      <span id="perfis-status"></span>
+    </div>
+    <p class="dica">Perfil guarda o layout do modo jogo e os limites de
+      alerta daquele jogo: ao detectar o jogo, o painel aplica sozinho.
+      Jogo sem perfil usa o layout e os limites padrão. Criar em 1 clique
+      copia o layout/limites que estão valendo agora. Também dá pelo
+      celular pareado (criar, trocar layout e excluir).</p>
+    <div class="secao">Saúde dos discos</div>
+    <div id="discos-lista">Conferindo…</div>
+    <label>Avisar se o disco encher dentro de (dias)
+      <input type="number" id="cfg-disco-aviso-dias" min="1" max="365" step="1"></label>
+    <p class="dica">O painel registra o espaço livre 1x por dia
+      (discos-historico.json) e projeta a tendência só com 3+ dias de
+      registro — antes disso mostra "coletando dados", sem chutar. Se a
+      projeção encher dentro do limite acima, avisa pelos alertas do
+      celular (só se eles já estiverem ligados; nada liga sozinho).
+      O mesmo aparece na página do celular.</p>
     <div class="secao">Alerta no celular</div>
     <label>Alertar temperatura crítica, VRAM e disco cheio
       <input type="checkbox" id="cfg-alerta"></label>
@@ -1208,6 +1286,76 @@ function textoClimaExtra(clima) {
     partes.push(bloco);
   }
   return partes.join(" · ");
+}
+// ---- 1.9.0 item 7: paginas de widgets na espera ----
+// Rotacao: relogio/clima sempre primeiro; agenda/canal/musica so
+// entram ligados na config E com dado real (sem fonte = some,
+// nunca numero inventado).
+function paginasEspera(cfg, widgets) {
+  const paginas = ["relogio"];
+  if (!widgets) return paginas;
+  if (cfg.espera_pagina_agenda && widgets.agenda_disponivel &&
+      (widgets.agenda || []).length) paginas.push("agenda");
+  if (cfg.espera_pagina_canal !== false && widgets.canal) paginas.push("canal");
+  if (cfg.espera_pagina_musica !== false && widgets.musica) paginas.push("musica");
+  return paginas;
+}
+function textoPaginaWidget(pagina, widgets) {
+  if (!widgets) return null;
+  if (pagina === "agenda") {
+    const linhas = (widgets.agenda || []).map(e =>
+      (e.hora ? e.hora + " · " : "") + e.titulo);
+    return linhas.length
+      ? {titulo: "Agenda de hoje", corpo: linhas.join("\n")} : null;
+  }
+  if (pagina === "canal" && widgets.canal) {
+    const c = widgets.canal;
+    const idade = c.idade_segundos != null && c.idade_segundos >= 3600
+      ? "atualizado há " + Math.round(c.idade_segundos / 3600) + " h"
+      : "atualizado agora há pouco";
+    const extras = [];
+    if (c.inscritos != null) extras.push(num(c.inscritos) + " inscritos");
+    if (c.videos != null) extras.push(num(c.videos) + " vídeos");
+    extras.push(idade);
+    return {titulo: "Histórias da Madrugada",
+            corpo: num(c.views) + " views<small>" + extras.join(" · ") + "</small>"};
+  }
+  if (pagina === "musica" && widgets.musica) {
+    const m = widgets.musica;
+    return {titulo: "Tocando agora",
+            corpo: m.titulo + (m.artista ? "<small>" + m.artista + "</small>" : "")};
+  }
+  return null;
+}
+// ---- 1.9.0 item 8: perfis por jogo ----
+function chaveJogo(nome) {
+  return String(nome || "").trim().replace(/\.exe$/i, "").toLowerCase();
+}
+function perfilDoJogo(perfis, jogo) {
+  if (!jogo) return null;
+  const chave = chaveJogo(jogo);
+  return (perfis || []).find(p => chaveJogo(p.jogo) === chave) || null;
+}
+// Layout que vale agora: perfil do jogo detectado, senao o padrao.
+function layoutEfetivo(cfg, perfis, jogo) {
+  const perfil = perfilDoJogo(perfis, jogo);
+  return layoutValido(perfil ? perfil.layout : cfg.modo_jogo_layout);
+}
+// ---- 1.9.0 item 9: saude dos discos ----
+function textoSaudeDisco(d) {
+  const mount = String(d.mount || "").replace(/\\+$/, "");
+  let tendencia;
+  if (d.gb_por_dia == null) {
+    tendencia = "coletando dados (" + (d.registros || 0) +
+      " dia(s) registrado(s); tendência a partir de 3)";
+  } else if (d.dias_para_encher != null) {
+    tendencia = "enchendo " + num(d.gb_por_dia, 1) +
+      " GB/dia · enche em ~" + num(d.dias_para_encher) + " dias";
+  } else {
+    tendencia = "estável (" + num(d.gb_por_dia, 2) + " GB/dia)";
+  }
+  return {mount, texto: num(d.livre_gib) + " GB livres de " +
+    num(d.total_gib) + " (" + num(d.usado_percent) + "% usado) · " + tendencia};
 }
 function frametimeMs(fps) {
   return fps != null && fps > 0 ? 1000 / fps : null;
@@ -1781,6 +1929,7 @@ function relogioLoop() {
 relogioLoop();
 
 // ---- Configuracao (config.json ao lado do exe, via comandos Rust) ----
+let _perfis = [], _jogoLayoutAtual = null;
 let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            avisos: true, som_aviso: true, celular_ligado: false,
            celular_porta: 8080, celular_senha: "", ping_host: "8.8.8.8",
@@ -1796,10 +1945,12 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            descanso_padrao_5min: true, atalho_espera: "ctrl+alt+d",
            animacoes_fluidas: true, restante_pc_w: 45,
            eficiencia_fonte_percent: 87, incluir_monitores: false,
-           monitores_w: 75};
+           monitores_w: 75, espera_pagina_segundos: 15,
+           espera_pagina_agenda: false, espera_pagina_canal: true,
+           espera_pagina_musica: true, disco_aviso_dias: 30};
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
-  document.body.dataset.mjLayout = layoutValido(cfg.modo_jogo_layout);
+  document.body.dataset.mjLayout = layoutEfetivo(cfg, _perfis, _jogoLayoutAtual);
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
   document.body.classList.toggle("sem-animacao",
@@ -1860,6 +2011,11 @@ function preencherCfg() {
   $("cfg-descanso").checked = cfg.descanso !== false;
   $("cfg-descanso-minutos").value = cfg.descanso_minutos;
   $("cfg-animacoes").checked = cfg.animacoes_fluidas !== false;
+  $("cfg-pagina-segundos").value = cfg.espera_pagina_segundos;
+  $("cfg-pagina-agenda").checked = !!cfg.espera_pagina_agenda;
+  $("cfg-pagina-canal").checked = cfg.espera_pagina_canal !== false;
+  $("cfg-pagina-musica").checked = cfg.espera_pagina_musica !== false;
+  $("cfg-disco-aviso-dias").value = cfg.disco_aviso_dias;
   $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
   $("cfg-atalho").checked = !!cfg.atalho_oficial;
 }
@@ -1890,6 +2046,8 @@ async function abrirCfg() {
   mostrarQr();
   mostrarAlertaQr();
   atualizarStatusUpdate();
+  carregarPerfis();
+  carregarDiscos();
 }
 function fecharCfg() { $("config").classList.remove("aberto"); }
 async function salvarCfg() {
@@ -1925,6 +2083,11 @@ async function salvarCfg() {
     eficiencia_fonte_percent: Math.min(100, Math.max(50, parseFloat($("cfg-eficiencia-fonte").value) || 87)),
     incluir_monitores: $("cfg-incluir-monitores").checked,
     monitores_w: Math.min(500, Math.max(0, parseFloat($("cfg-monitores-w").value) || 0)),
+    espera_pagina_segundos: Math.min(120, Math.max(5, parseInt($("cfg-pagina-segundos").value, 10) || 15)),
+    espera_pagina_agenda: $("cfg-pagina-agenda").checked,
+    espera_pagina_canal: $("cfg-pagina-canal").checked,
+    espera_pagina_musica: $("cfg-pagina-musica").checked,
+    disco_aviso_dias: Math.min(365, Math.max(1, parseInt($("cfg-disco-aviso-dias").value, 10) || 30)),
   });
   try {
     await invoke("save_config", {text: JSON.stringify(cfg)});
@@ -1987,6 +2150,106 @@ $("btn-alerta-teste").addEventListener("click", async () => {
     $("alerta-teste-status").textContent = "Erro: " + e;
   }
 });
+
+
+// ---- 1.9.0 item 8: perfis por jogo nas Configuracoes ----
+function escHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g,
+    c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+}
+function renderPerfis(dados) {
+  _perfis = dados.perfis || [];
+  const atual = dados.jogo_atual
+    ? String(dados.jogo_atual).replace(/\.exe$/i, "") : null;
+  $("perfil-jogo-atual").textContent = atual
+    ? "Jogo atual: " + atual : "Nenhum jogo detectado agora.";
+  $("btn-perfil-criar").disabled = !atual;
+  const lista = $("perfis-lista");
+  if (!_perfis.length) {
+    lista.innerHTML = "<p class=\"dica\">Nenhum perfil ainda — jogo sem " +
+      "perfil usa o layout e os limites padrão.</p>";
+    return;
+  }
+  lista.innerHTML = _perfis.map((pf, i) =>
+    "<div class=\"perfil-linha\" data-perfil=\"" + i + "\">" +
+    "<b>" + escHtml(String(pf.jogo).replace(/\.exe$/i, "")) + "</b>" +
+    "<select data-campo=\"layout\">" +
+    ["3cartoes", "fps", "fps-gpu", "completo"].map(l =>
+      "<option value=\"" + l + "\"" +
+      (layoutValido(pf.layout) === l ? " selected" : "") + ">" +
+      ({ "3cartoes": "3 cartões", "fps": "FPS gigante",
+         "fps-gpu": "FPS + GPU", "completo": "Completo" }[l]) +
+      "</option>").join("") + "</select>" +
+    "<label>temp <input type=\"number\" data-campo=\"alerta_temp_c\" min=\"50\" max=\"110\" value=\"" + pf.alerta_temp_c + "\">°C</label>" +
+    "<label>VRAM <input type=\"number\" data-campo=\"alerta_vram_percent\" min=\"50\" max=\"100\" value=\"" + pf.alerta_vram_percent + "\">%</label>" +
+    "<label>disco <input type=\"number\" data-campo=\"alerta_disco_percent\" min=\"50\" max=\"100\" value=\"" + pf.alerta_disco_percent + "\">%</label>" +
+    "<button type=\"button\" data-excluir=\"" + i + "\">Excluir</button></div>"
+  ).join("");
+  lista.querySelectorAll("[data-excluir]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      const pf = _perfis[Number(btn.dataset.excluir)];
+      if (!pf) return;
+      try {
+        renderPerfis(JSON.parse(await invoke("perfil_excluir", {jogo: pf.jogo})));
+        $("perfis-status").textContent = "Perfil excluído.";
+      } catch (e) { $("perfis-status").textContent = "Erro: " + e; }
+    }));
+}
+async function carregarPerfis() {
+  try {
+    renderPerfis(JSON.parse(await invoke("get_perfis")));
+    document.body.dataset.mjLayout = layoutEfetivo(cfg, _perfis, _jogoLayoutAtual);
+  } catch (e) { /* sem leitura: layout padrao continua valendo */ }
+}
+$("btn-perfil-criar").addEventListener("click", async () => {
+  try {
+    renderPerfis(JSON.parse(await invoke("perfil_criar_atual")));
+    $("perfis-status").textContent =
+      "Perfil criado com o layout/limites atuais. Ajuste e salve se quiser.";
+  } catch (e) { $("perfis-status").textContent = "Erro: " + e; }
+});
+$("btn-perfis-salvar").addEventListener("click", async () => {
+  const perfis = _perfis.map((pf, i) => {
+    const linha = $("perfis-lista").querySelector("[data-perfil=\"" + i + "\"]");
+    if (!linha) return pf;
+    const campo = nome => linha.querySelector("[data-campo=\"" + nome + "\"]");
+    return {
+      jogo: pf.jogo,
+      layout: layoutValido(campo("layout").value),
+      alerta_temp_c: Math.min(110, Math.max(50, parseFloat(campo("alerta_temp_c").value) || 85)),
+      alerta_vram_percent: Math.min(100, Math.max(50, parseFloat(campo("alerta_vram_percent").value) || 95)),
+      alerta_disco_percent: Math.min(100, Math.max(50, parseFloat(campo("alerta_disco_percent").value) || 92)),
+    };
+  });
+  try {
+    renderPerfis(JSON.parse(await invoke("perfil_salvar_lista",
+      {text: JSON.stringify({perfis})})));
+    $("perfis-status").textContent = "Perfis salvos.";
+  } catch (e) { $("perfis-status").textContent = "Erro: " + e; }
+});
+// Perfis mudados pelo celular valem sem reabrir o painel (nao
+// mexe com as Configuracoes abertas: ele pode estar editando).
+setInterval(() => {
+  if (!$("config").classList.contains("aberto")) carregarPerfis();
+}, 30000);
+carregarPerfis();
+
+// ---- 1.9.0 item 9: saude dos discos nas Configuracoes ----
+async function carregarDiscos() {
+  try {
+    const dados = JSON.parse(await invoke("get_discos"));
+    const discos = dados.discos || [];
+    $("discos-lista").innerHTML = discos.length
+      ? discos.map(d => {
+          const s = textoSaudeDisco(d);
+          return "<div class=\"disco-linha\"><b>" + escHtml(s.mount) +
+            "</b><span>" + escHtml(s.texto) + "</span></div>";
+        }).join("")
+      : "Nenhum disco detectado ainda.";
+  } catch (e) {
+    $("discos-lista").textContent = "Sem leitura dos discos agora.";
+  }
+}
 
 // ---- Atualizacao (item 1): status, verificar, atualizar ----
 let updateTimer = null;
@@ -2066,6 +2329,17 @@ function avaliarModoJogo(s) {
   // FPS baixo de app de desktop capturado pelo RTSS (ex.: launcher
   // a 2 FPS) nao e jogo: so entra com FPS de verdade sustentado.
   const jogando = !!(f.game_name && f.fps != null && f.fps >= 15);
+  // 1.9.0 item 8: layout do perfil do jogo detectado (sem
+  // perfil, o padrao da config). So escreve no DOM se mudou.
+  if (f.game_name !== _jogoLayoutAtual) {
+    _jogoLayoutAtual = f.game_name || null;
+    const layout = layoutEfetivo(cfg, _perfis, _jogoLayoutAtual);
+    const anterior = document.body.dataset.mjLayout;
+    document.body.dataset.mjLayout = layout;
+    if (anterior && anterior !== layout) {
+      for (const k in sparkCache) { sparkCache[k].w = 0; sparkCache[k].ys = null; }
+    }
+  }
   mjComJogo = jogando ? mjComJogo + 1 : 0;
   mjSemJogo = jogando ? 0 : mjSemJogo + 1;
   const ativo = mjPrevia || (cfg.modo_jogo !== false &&
@@ -2237,6 +2511,52 @@ let _dimAtual = -1, _descansoAberto = false, _descansoSuprimidoAte = 0;
 // que acorda — o timer de minutos nao acorda a espera forcada.
 let _esperaForcada = false, _idleMaxForcada = null, _esperaAviso = null;
 let _climaVisivel = null, _consumoVisivel = null, _ultimaBuscaClima = 0;
+// 1.9.0 item 7: rotacao das paginas de widgets na espera.
+let _widgetsEspera = null, _ultimaBuscaWidgets = 0;
+let _paginaEsperaIdx = 0, _paginaEsperaDesde = 0, _paginaEsperaAtual = "relogio";
+async function buscarWidgetsDescanso() {
+  _ultimaBuscaWidgets = Date.now();
+  try {
+    _widgetsEspera = JSON.parse(await invoke("get_espera_widgets"));
+  } catch (e) { /* sem widgets: so a pagina do relogio */ }
+}
+function aplicarPaginaEspera() {
+  const paginas = paginasEspera(cfg, _widgetsEspera);
+  const segundos = Math.min(120, Math.max(5, cfg.espera_pagina_segundos || 15));
+  if (_paginaEsperaIdx >= paginas.length) _paginaEsperaIdx = 0;
+  if (paginas.length > 1 &&
+      Date.now() - _paginaEsperaDesde >= segundos * 1000) {
+    _paginaEsperaIdx = (_paginaEsperaIdx + 1) % paginas.length;
+    _paginaEsperaDesde = Date.now();
+  }
+  const pagina = paginas[_paginaEsperaIdx];
+  if (pagina !== _paginaEsperaAtual) {
+    _paginaEsperaAtual = pagina;
+    const conteudo = $("descanso-conteudo");
+    if (pagina === "relogio") {
+      conteudo.classList.remove("pagina-widget");
+    } else {
+      const texto = textoPaginaWidget(pagina, _widgetsEspera);
+      if (texto) {
+        $("descanso-widget-titulo").textContent = texto.titulo;
+        $("descanso-widget-corpo").innerHTML = texto.corpo;
+        conteudo.classList.add("pagina-widget");
+      } else {
+        conteudo.classList.remove("pagina-widget");
+        _paginaEsperaAtual = "relogio";
+        _paginaEsperaIdx = 0;
+      }
+    }
+  }
+  const pontos = $("descanso-paginas");
+  if (paginas.length > 1) {
+    pontos.style.display = "block";
+    pontos.innerHTML = paginas.map((_, i) =>
+      i === _paginaEsperaIdx ? "<b>●</b>" : "○").join("");
+  } else if (pontos.style.display !== "none") {
+    pontos.style.display = "none";
+  }
+}
 let _intervaloBuscaClima = 60000;
 async function buscarClimaDescanso() {
   _ultimaBuscaClima = Date.now();
@@ -2338,7 +2658,14 @@ function avaliarProtecaoEDescanso(s) {
   if (mostrar !== _descansoAberto) {
     _descansoAberto = mostrar;
     $("descanso").classList.toggle("aberto", mostrar);
-    if (mostrar) _ultimaBuscaClima = 0; // busca o clima ao entrar
+    if (mostrar) {
+      _ultimaBuscaClima = 0; // busca o clima ao entrar
+      _ultimaBuscaWidgets = 0;
+      _paginaEsperaIdx = 0; // relogio e a pagina principal
+      _paginaEsperaDesde = Date.now();
+      _paginaEsperaAtual = "relogio";
+      $("descanso-conteudo").classList.remove("pagina-widget");
+    }
   }
   if (!mostrar) return;
   const agora = new Date();
@@ -2361,6 +2688,10 @@ function avaliarProtecaoEDescanso(s) {
   // (5 s enquanto a linha estiver vazia); cache de 15 min e
   // backoff de falha ficam no Rust, que tambem busca ao abrir.
   if (Date.now() - _ultimaBuscaClima >= _intervaloBuscaClima) buscarClimaDescanso();
+  // Widgets: relê as fontes a cada 30 s (canal tem cache de 6 h
+  // no Rust; musica/agenda sao leitura local barata).
+  if (Date.now() - _ultimaBuscaWidgets >= 30000) buscarWidgetsDescanso();
+  aplicarPaginaEspera();
 }
 $("descanso").addEventListener("click", fecharDescansoManual);
 // 1.6.0: com o descanso aberto, confere a atividade a cada
@@ -2551,7 +2882,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.8.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.9.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
@@ -2596,7 +2927,8 @@ const CFG_RELER_CHAVES = ["tema", "modo_jogo", "modo_jogo_layout",
   "noturno_intensidade_percent", "escurecer_parado",
   "escurecer_parado_minutos", "escurecer_parado_intensidade_percent",
   "pixel_shift", "descanso", "descanso_minutos", "animacoes_fluidas",
-  "atalho_espera"];
+  "atalho_espera", "espera_pagina_segundos", "espera_pagina_agenda",
+  "espera_pagina_canal", "espera_pagina_musica", "disco_aviso_dias"];
 setInterval(async () => {
   if ($("config").classList.contains("aberto")) return;
   try {
