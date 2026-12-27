@@ -7,6 +7,8 @@
 //!   sensor-core --atualizacao-baixar <pasta>
 //!                                 baixa o zip da release e confere o
 //!                                 sha256 na pasta (nao instala nada)
+//!   sensor-core --atividade       diagnostico de atividade
+//!                                 (mouse/teclado/controle) em JSON
 //! Sem argumento = --once.
 //! A leitura em si mora na biblioteca (collector.rs), reaproveitada
 //! pela interface Tauri da fase 2.
@@ -42,6 +44,7 @@ fn main() {
                 }
             }
             "--atualizacao" => mode = "--atualizacao",
+            "--atividade" => mode = "--atividade",
             "--atualizacao-baixar" => {
                 mode = "--atualizacao-baixar";
                 i += 1;
@@ -52,7 +55,7 @@ fn main() {
                 }
             }
             "--help" | "-h" => {
-                println!("sensor-core --once | --watch [--out arquivo] | --atualizacao | --atualizacao-baixar <pasta>");
+                println!("sensor-core --once | --watch [--out arquivo] | --atualizacao | --atualizacao-baixar <pasta> | --atividade");
                 return;
             }
             other => {
@@ -92,8 +95,26 @@ fn main() {
         return;
     }
 
+    // 1.6.0/1.6.1: monitor do controle tambem no CLI, para o
+    // snapshot e o --atividade enxergarem o DualSense/Xbox.
+    let atividade = sensor_core::atividade::nova_atividade_compartilhada();
+    sensor_core::win::iniciar_monitor_controle(atividade.clone());
+    if mode == "--atividade" {
+        // Janela curta de escuta: enumerar o controle e pegar
+        // atividade se ele estiver em uso agora.
+        std::thread::sleep(Duration::from_millis(2000));
+        let (unificado, info) = sensor_core::atividade::AtividadeInfo::montar(
+            sensor_core::win::idle_segundos(),
+            &atividade.lock().unwrap(),
+            Instant::now(),
+        );
+        println!("{}", info.to_json(unificado));
+        return;
+    }
+
     let t = Instant::now();
     let mut collector = Collector::new();
+    collector.set_atividade(atividade);
     collector.prime();
     timing("init+primeira amostra", t);
 

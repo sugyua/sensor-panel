@@ -16,6 +16,11 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.6.1 — diagnóstico de atividade no CLI
+
+- `sensor-core --atividade` imprime o diagnóstico (idle
+  unificado, fonte, controle conectado) em JSON.
+
 ## Novidades da 1.6.0 — atividade de verdade
 
 - A tela de descanso (relógio) entra após **5 minutos sem
