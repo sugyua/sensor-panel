@@ -1,4 +1,4 @@
-Sensor Panel 2.0.0 — Rust
+Sensor Panel 2.0.1 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,13 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 2.0.1 — correcoes da QA completa
+  - Cartao Desempenho: titulo e legenda nao cortam mais
+    na telinha (discos mais compactos).
+  - Acordar pelo celular/atalho tambem acorda a espera
+    que entrou pelo timer de 5 min.
+  - Rotulos da Memoria sem truncar.
 
 NOVIDADES DA 2.0.0 — personalizacao e central do celular
   Roteiro ate a 2.0.0 completo: 10 de 10 itens entregues.

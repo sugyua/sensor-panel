@@ -16,6 +16,19 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 2.0.1 — correções da QA completa
+
+- Cartão **Desempenho** na telinha: o título e a legenda de
+  stutter/temp/ping eram cortados (cartão mais alto que o
+  espaço). Discos mais compactos e título/recordes/legenda
+  nunca encolhem.
+- **Acordar pelo celular/atalho** agora também acorda a
+  espera que entrou pelo timer de 5 min (supressão de 60 s,
+  igual ao clique na telinha). Antes, só a espera forçada
+  acordava pelo comando.
+- Rótulos da Memória encurtados para não truncar
+  ("Consumo total (est.)", "Custo/h (est.)").
+
 ## Novidades da 2.0.0 — personalização e central do celular (roteiro 10/10)
 
 O roteiro até a 2.0.0 está completo: os 10 itens entregues.

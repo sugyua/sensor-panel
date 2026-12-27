@@ -131,7 +131,7 @@ ok(html.includes('id="animacao-diagnostico"') &&
    html.includes("1000 / anim.taxa"),
    "indicador da taxa nas Configuracoes + motor usa a taxa");
 
-ok(/Sensor Panel 1\.[7-9]\.\d+|Sensor Panel 2\.0\.0/.test(html),
+ok(/Sensor Panel 1\.[7-9]\.\d+|Sensor Panel 2\.0\.\d+/.test(html),
    "versao >= 1.7.0 na tela");
 ok(ci.includes("lote-1.7.0.test.js") && release.includes("lote-1.7.0.test.js"),
    "teste do lote no CI e no release");

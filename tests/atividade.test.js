@@ -98,7 +98,7 @@ ok(lib.includes("descanso_minutos: 5") &&
    lib.includes("descanso_padrao_5min"),
    "padrao do descanso 5 min + marcador de migracao");
 // Versao e CI.
-ok(html.includes("Sensor Panel 2.0.0"),
+ok(html.includes("Sensor Panel 2.0.1"),
    "versao atual na tela");
 ok(ci.includes("tests/atividade.test.js") &&
    release.includes("tests/atividade.test.js"),

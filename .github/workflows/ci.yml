@@ -59,3 +59,5 @@ jobs:
         run: node tests/lote-1.9.0.test.js
       - name: Teste lote 2.0.0 (personalizacao e central do celular)
         run: node tests/lote-2.0.0.test.js
+      - name: Teste lote 2.0.1 (correcoes da QA)
+        run: node tests/lote-2.0.1.test.js

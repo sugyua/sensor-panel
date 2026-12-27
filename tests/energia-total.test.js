@@ -29,8 +29,8 @@ ok(libRs.includes("config_antiga_ganha_padroes_do_total_do_pc"),
 ok(libRs.includes("372.4138"), "exemplo 75+204+45 / 0,87 = 372,4 W no teste");
 
 // Numero principal em todo lugar.
-ok(html.includes("Consumo total estimado"), "cartao: total estimado");
-ok(html.includes("Custo (total estimado)"), "custo do total estimado");
+ok(html.includes("Consumo total (est.)"), "cartao: total estimado");
+ok(html.includes("Custo/h (est.)"), "custo do total estimado");
 ok(html.includes("s.power_pc_w"), "tela usa power_pc_w");
 ok(html.includes("total est. "), "modo jogo mostra total est.");
 ok(html.includes("Consumo médio (total est.)"), "resumo da sessao rotulado");

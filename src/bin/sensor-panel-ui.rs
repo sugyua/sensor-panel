@@ -41,6 +41,9 @@
 //! escolhida no PC, backup completo exportar/importar sem
 //! segredos) e central do celular em secoes com atalho na
 //! tela inicial. Roteiro ate a 2.0.0: 10/10.
+//! 2.0.1: correcoes da QA completa (titulo/legenda do
+//! cartao Desempenho cortados; Acordar pelo celular
+//! tambem acorda a espera que entrou pelo timer).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -272,8 +275,8 @@ fn espera_json(espera: &EstadoEspera) -> String {
         None => "null".into(),
     };
     format!(
-        "{{\"forcada\":{},\"jogando\":{},\"aviso\":{}}}",
-        espera.forcada, espera.jogando, aviso
+        "{{\"forcada\":{},\"jogando\":{},\"aviso\":{},\"acordado_ate_unix\":{}}}",
+        espera.forcada, espera.jogando, aviso, espera.acordado_ate_unix
     )
 }
 
@@ -287,7 +290,7 @@ fn espera_agora(state: tauri::State<'_, AppState>) -> String {
 #[tauri::command]
 fn espera_acordar(state: tauri::State<'_, AppState>) -> String {
     let mut espera = state.espera.lock().unwrap();
-    espera.acordar();
+    espera.acordar(agora_unix());
     espera_json(&espera)
 }
 
@@ -798,7 +801,7 @@ fn sync_phone(state: &AppState) {
                 let _ = espera_acao.lock().unwrap().pedir_espera();
             }
             AcaoCelular::Acordar => {
-                espera_acao.lock().unwrap().acordar();
+                espera_acao.lock().unwrap().acordar(agora_unix());
             }
             AcaoCelular::AlertaTeste => {
                 // Teste pelo celular pareado: so com alerta ligado;
@@ -960,7 +963,7 @@ fn iniciar_atalho_espera(
                 None => false,
             };
             if agora && !pressionado {
-                let _ = espera.lock().unwrap().alternar();
+                let _ = espera.lock().unwrap().alternar(agora_unix());
             }
             pressionado = agora;
         }

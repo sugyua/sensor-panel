@@ -1128,6 +1128,11 @@ pub fn cor_hex_valida(cor: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EstadoEspera {
     pub forcada: bool,
+    /// QA 2.0.1: acordar (celular/atalho/clique) suprime a
+    /// espera por timer ate este unix; sem isso, "Acordar"
+    /// pelo celular nao acordava a espera do timer (idle
+    /// continua > 5 min e a tela mantinha o relogio).
+    pub acordado_ate_unix: u64,
     /// Ultimo estado de jogo que a tela reportou (1x/s).
     pub jogando: bool,
     /// Aviso para mostrar (ex.: recusa durante o jogo).
@@ -1148,15 +1153,16 @@ impl EstadoEspera {
         Ok(())
     }
 
-    pub fn acordar(&mut self) {
+    pub fn acordar(&mut self, agora_unix: u64) {
         self.forcada = false;
         self.aviso = None;
+        self.acordado_ate_unix = agora_unix + 60;
     }
 
     /// Atalho de teclado: entra se nao esta, sai se esta.
-    pub fn alternar(&mut self) -> Result<(), String> {
+    pub fn alternar(&mut self, agora_unix: u64) -> Result<(), String> {
         if self.forcada {
-            self.acordar();
+            self.acordar(agora_unix);
             Ok(())
         } else {
             self.pedir_espera()
@@ -1672,10 +1678,13 @@ mod tests {
         let mut e = EstadoEspera::default();
         assert!(e.pedir_espera().is_ok() && e.forcada);
         // Timer nao acorda: so acordar/alternar/atividade (tela).
-        e.acordar();
+        e.acordar(1_000);
         assert!(!e.forcada);
-        assert!(e.alternar().is_ok() && e.forcada);
-        assert!(e.alternar().is_ok() && !e.forcada);
+        // QA 2.0.1: acordar suprime a espera por timer por 60 s.
+        assert_eq!(e.acordado_ate_unix, 1_060);
+        assert!(e.alternar(2_000).is_ok() && e.forcada);
+        assert!(e.alternar(3_000).is_ok() && !e.forcada);
+        assert_eq!(e.acordado_ate_unix, 3_060);
         // Jogando: recusa com aviso claro e nao entra.
         e.registrar_jogando(true);
         let erro = e.pedir_espera().unwrap_err();

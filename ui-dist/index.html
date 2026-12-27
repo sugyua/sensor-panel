@@ -153,7 +153,10 @@
     section.card { padding: .5rem .7rem; }
     h2 { font-size: .95rem; margin-bottom: .3rem; }
     .big { font-size: 2.35rem; }
-    .clock { font-size: 1.95rem; }
+    .clock { font-size: 1.8rem; }
+    /* QA 2.0.1: titulo/recordes/legenda nunca encolhem (o
+       cartao Desempenho cortava "DESEMPENHO" e a legenda). */
+    section.card > h2, .recordes, .legenda-eventos { flex: none; }
     .date { font-size: .8rem; margin-top: .1rem; }
     .labels { margin-top: .2rem; }
     .bar { height: .68rem; margin: .3rem 0 .5rem; }
@@ -165,10 +168,11 @@
     .fps-box { margin-top: .4rem; padding: .35rem .55rem; }
     .fps-box .fps-big { font-size: 1.45rem; }
     .fps-box .fps-sub { font-size: .78rem; margin-top: .15rem; }
-    .disk { margin-top: .26rem; }
+    .disk { margin-top: .16rem; }
     .disk .row .v { font-size: .78rem; }
-    .disk .bar { height: .3rem; margin-top: .12rem; }
-    .recordes { margin-top: .35rem; font-size: .68rem; }
+    .disk .bar { height: .24rem; margin-top: .1rem; }
+    .recordes { margin-top: .22rem; font-size: .68rem; }
+    .legenda-eventos { margin-top: .18rem; font-size: .62rem; }
     footer { padding: .22rem .6rem; font-size: .68rem; }
   }
   #winbtns {
@@ -650,9 +654,9 @@
       <div class="row"><span class="k">Usada</span><span class="v" id="ram-used">--</span></div>
       <div class="row"><span class="k">Livre</span><span class="v" id="ram-free">--</span></div>
       <div class="row"><span class="k">Total</span><span class="v" id="ram-total">--</span></div>
-      <div class="row"><span class="k">Consumo total estimado</span><span class="v" id="power-total">--</span></div>
-      <div class="row"><span class="k">Custo (total estimado)</span><span class="v" id="power-cost">--</span></div>
-      <div class="row"><span class="k">Hoje / mês (total est.)</span><span class="v" id="power-hoje-mes">--</span></div>
+      <div class="row"><span class="k">Consumo total (est.)</span><span class="v" id="power-total">--</span></div>
+      <div class="row"><span class="k">Custo/h (est.)</span><span class="v" id="power-cost">--</span></div>
+      <div class="row"><span class="k">Hoje / mês (est.)</span><span class="v" id="power-hoje-mes">--</span></div>
     </div>
     <p class="note" id="power-note">Total estimado do PC na tomada: (CPU+GPU medidos + restante) ÷ eficiência da fonte. Ajuste nas configurações.</p>
   </section>
@@ -749,7 +753,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 2.0.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 2.0.1 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -930,7 +934,7 @@
       Pelo celular pareado também dá para baixar e importar.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 2.0.0.</span>
+      <span id="update-status">Versão atual 2.0.1.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -2854,6 +2858,13 @@ setInterval(async () => {
     const e = JSON.parse(await invoke("espera_status", {jogando}));
     if (e.forcada && !_esperaForcada) _idleMaxForcada = null;
     _esperaForcada = !!e.forcada;
+    // QA 2.0.1: "Acordar" pelo celular/atalho tambem acorda a
+    // espera que entrou pelo timer (supressao de 60 s, igual
+    // ao clique na telinha).
+    if (e.acordado_ate_unix) {
+      _descansoSuprimidoAte = Math.max(_descansoSuprimidoAte,
+        e.acordado_ate_unix * 1000);
+    }
     if (e.aviso !== _esperaAviso) {
       _esperaAviso = e.aviso;
       $("espera-status").textContent = e.aviso || "";
@@ -3119,7 +3130,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 2.0.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 2.0.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
