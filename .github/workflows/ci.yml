@@ -47,3 +47,6 @@ jobs:
 
       - name: Testes do total estimado do PC
         run: node tests/energia-total.test.js
+
+      - name: Testes de atividade (mouse/teclado/controle)
+        run: node tests/atividade.test.js

@@ -19,6 +19,9 @@
 //! 1.4.0: protecao da telinha (noturno/parado/pixel shift), controle
 //! pelo celular em lista branca e tela de descanso com clima
 //! (Open-Meteo, Penha Circular aproximada, cache 30 min).
+//! 1.6.0: atividade de verdade (mouse/teclado do sistema inteiro
+//! + DualSense/Xbox) para o descanso de 5 min nao entrar com ele
+//! jogando no controle.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -85,6 +88,8 @@ struct AppState {
     update: Arc<Mutex<UpdateState>>,
     /// Clima da tela de descanso (1.4.0 item 10), cache 30 min.
     clima: Arc<Mutex<ClimaCache>>,
+    /// Atividade do controle (1.6.0), thread em win.rs.
+    atividade: sensor_core::atividade::AtividadeCompartilhada,
 }
 
 fn exe_dir() -> PathBuf {
@@ -129,6 +134,19 @@ fn pedir_snapshot(tx: &std::sync::mpsc::Sender<Pedido>) -> String {
 #[tauri::command]
 fn get_snapshot(state: tauri::State<'_, AppState>) -> String {
     pedir_snapshot(&state.pedidos.lock().unwrap())
+}
+
+/// Atividade agora (1.6.0): idle unificado + fonte + controle.
+/// A tela pede a cada 250 ms so com o descanso aberto (acordar
+/// na hora) ou com as Configuracoes abertas (diagnostico).
+#[tauri::command]
+fn atividade_status(state: tauri::State<'_, AppState>) -> String {
+    let (unificado, info) = sensor_core::atividade::AtividadeInfo::montar(
+        sensor_core::win::idle_segundos(),
+        &state.atividade.lock().unwrap(),
+        std::time::Instant::now(),
+    );
+    info.to_json(unificado)
 }
 
 #[tauri::command]
@@ -819,11 +837,17 @@ fn main() {
     let ping_host_inicial = config.ping_host.clone();
     let config_compartilhada = Arc::new(Mutex::new(config));
 
+    // 1.6.0: monitor do controle (DualSense/Xbox) em thread
+    // propria; o coletor e o diagnostico leem o mesmo estado.
+    let atividade = sensor_core::atividade::nova_atividade_compartilhada();
+    sensor_core::win::iniciar_monitor_controle(atividade.clone());
     let (tx, rx) = std::sync::mpsc::channel::<Pedido>();
     {
         let config_coletor = config_compartilhada.clone();
+        let atividade_coletor = atividade.clone();
         std::thread::spawn(move || {
             let mut collector = Collector::new();
+            collector.set_atividade(atividade_coletor);
             collector.set_ping_host(&ping_host_inicial);
             // Resumo da ultima sessao de jogo (1.2.0 item 2):
             // restaura o guardado e grava quando uma sessao nova
@@ -1014,6 +1038,7 @@ fn main() {
         phone_erro: Mutex::new(None),
         update,
         clima: Arc::new(Mutex::new(ClimaCache::default())),
+        atividade,
     };
     // Celular so sobe se a config dele ja estiver ligada (padrao: nao).
     sync_phone(&state);
@@ -1027,6 +1052,7 @@ fn main() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            atividade_status,
             get_config,
             save_config,
             phone_status,

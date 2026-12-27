@@ -65,6 +65,8 @@ mod stub {
     pub fn idle_segundos() -> Option<u64> {
         None
     }
+    /// Fora do Windows: sem leitura de controle.
+    pub fn iniciar_monitor_controle(_estado: crate::atividade::AtividadeCompartilhada) {}
     /// Fora do Windows: data UTC (so para testes/CLI).
     pub fn local_date() -> (i64, u32, u32) {
         let secs = std::time::SystemTime::now()
@@ -795,6 +797,380 @@ mod imp {
         }
         let agora = unsafe { GetTickCount64() } as u32;
         Some((agora.wrapping_sub(info.dw_time) / 1000) as u64)
+    }
+
+    // ------------------------------------------------- controle (1.6.0)
+    // DualSense (PS5) via HID cru (SetupAPI + ReadFile overlapped,
+    // sem admin e sem driver novo; USB e Bluetooth) e Xbox via
+    // XInput. Thread propria com polling ~8x/s: so o instante da
+    // ultima atividade e guardado, nunca qual botao foi apertado.
+    #[link(name = "setupapi")]
+    extern "system" {
+        fn SetupDiGetClassDevsW(
+            guid: *const Guid,
+            enumerator: *const u16,
+            hwnd: Handle,
+            flags: u32,
+        ) -> Handle;
+        fn SetupDiEnumDeviceInterfaces(
+            devinfo: Handle,
+            devinfo_data: *mut c_void,
+            guid: *const Guid,
+            index: u32,
+            data: *mut SpDeviceInterfaceData,
+        ) -> i32;
+        fn SetupDiGetDeviceInterfaceDetailW(
+            devinfo: Handle,
+            data: *mut SpDeviceInterfaceData,
+            detail: *mut u8,
+            detail_size: u32,
+            required: *mut u32,
+            devinfo_data: *mut c_void,
+        ) -> i32;
+        fn SetupDiDestroyDeviceInfoList(devinfo: Handle) -> i32;
+    }
+    #[link(name = "hid")]
+    extern "system" {
+        fn HidD_GetHidGuid(guid: *mut Guid);
+        fn HidD_GetAttributes(device: Handle, attributes: *mut HiddAttributes) -> i32;
+        fn HidD_SetNumInputBuffers(device: Handle, count: u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReadFile(
+            file: Handle,
+            buf: *mut u8,
+            bytes: u32,
+            read: *mut u32,
+            overlapped: *mut Overlapped,
+        ) -> i32;
+        fn CreateEventW(
+            sec: *mut c_void,
+            manual_reset: i32,
+            initial: i32,
+            name: *const u16,
+        ) -> Handle;
+        fn ResetEvent(event: Handle) -> i32;
+        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        fn GetOverlappedResult(
+            file: Handle,
+            overlapped: *mut Overlapped,
+            transferred: *mut u32,
+            wait: i32,
+        ) -> i32;
+        fn CancelIo(file: Handle) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Guid {
+        d1: u32,
+        d2: u16,
+        d3: u16,
+        d4: [u8; 8],
+    }
+    #[repr(C)]
+    struct SpDeviceInterfaceData {
+        cb_size: u32,
+        guid: Guid,
+        flags: u32,
+        reserved: usize,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct HiddAttributes {
+        size: u32,
+        vendor_id: u16,
+        product_id: u16,
+        version: u16,
+    }
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        event: Handle,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct XInputGamepad {
+        buttons: u16,
+        left_trigger: u8,
+        right_trigger: u8,
+        thumb_lx: i16,
+        thumb_ly: i16,
+        thumb_rx: i16,
+        thumb_ry: i16,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct XInputState {
+        packet: u32,
+        gamepad: XInputGamepad,
+    }
+    type XInputGetState = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    const ERROR_IO_PENDING: u32 = 997;
+    const WAIT_OBJECT_0: u32 = 0;
+
+    /// Procura um DualSense (0CE6) ou DualSense Edge (0DF2) entre
+    /// os dispositivos HID e abre o primeiro. None = nao conectado
+    /// (ou sem permissao; tenta de novo no proximo ciclo).
+    fn abrir_dualsense() -> Option<(Handle, &'static str)> {
+        unsafe {
+            let mut guid = Guid::default();
+            HidD_GetHidGuid(&mut guid);
+            let devinfo = SetupDiGetClassDevsW(
+                &guid,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                0x02 | 0x10, // DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
+            );
+            if devinfo.is_null() || devinfo as isize == INVALID_HANDLE {
+                return None;
+            }
+            let mut achado: Option<(Handle, &'static str)> = None;
+            let mut i = 0u32;
+            loop {
+                let mut data = SpDeviceInterfaceData {
+                    cb_size: std::mem::size_of::<SpDeviceInterfaceData>() as u32,
+                    guid,
+                    flags: 0,
+                    reserved: 0,
+                };
+                if SetupDiEnumDeviceInterfaces(
+                    devinfo,
+                    std::ptr::null_mut(),
+                    &guid,
+                    i,
+                    &mut data,
+                ) == 0
+                {
+                    break;
+                }
+                i += 1;
+                let mut required = 0u32;
+                SetupDiGetDeviceInterfaceDetailW(
+                    devinfo,
+                    &mut data,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut required,
+                    std::ptr::null_mut(),
+                );
+                if required < 8 {
+                    continue;
+                }
+                let mut buf = vec![0u8; required as usize];
+                // cbSize da struct de detalhe: 8 em 64 bits, 6 em 32.
+                let cb: u32 = if cfg!(target_pointer_width = "64") { 8 } else { 6 };
+                buf[0..4].copy_from_slice(&cb.to_le_bytes());
+                if SetupDiGetDeviceInterfaceDetailW(
+                    devinfo,
+                    &mut data,
+                    buf.as_mut_ptr(),
+                    required,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                ) == 0
+                {
+                    continue;
+                }
+                // Caminho wide comecando no byte 4 da struct.
+                let mut path: Vec<u16> = Vec::new();
+                let mut off = 4usize;
+                while off + 1 < buf.len() {
+                    let ch = u16::from_le_bytes([buf[off], buf[off + 1]]);
+                    if ch == 0 {
+                        break;
+                    }
+                    path.push(ch);
+                    off += 2;
+                }
+                path.push(0);
+                let handle = CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    std::ptr::null_mut(),
+                );
+                if handle.is_null() || handle as isize == INVALID_HANDLE {
+                    continue;
+                }
+                let mut attr = HiddAttributes {
+                    size: std::mem::size_of::<HiddAttributes>() as u32,
+                    ..Default::default()
+                };
+                let nome = if HidD_GetAttributes(handle, &mut attr) != 0
+                    && attr.vendor_id == 0x054C
+                {
+                    match attr.product_id {
+                        0x0CE6 => Some("DualSense (PS5)"),
+                        0x0DF2 => Some("DualSense Edge (PS5)"),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                match nome {
+                    Some(nome) => {
+                        // Fila curta: report velho nao segura o
+                        // painel acordado depois que ele solta.
+                        HidD_SetNumInputBuffers(handle, 4);
+                        achado = Some((handle, nome));
+                        break;
+                    }
+                    None => {
+                        CloseHandle(handle);
+                    }
+                }
+            }
+            SetupDiDestroyDeviceInfoList(devinfo);
+            achado
+        }
+    }
+
+    /// Le os reports pendentes do DualSense (drena a fila para o
+    /// estado ser o de agora, nao o de segundos atras) e marca
+    /// atividade se algum mostrar uso. A primeira leitura espera
+    /// ate 125 ms; as seguintes so pegam o que ja chegou.
+    /// false = dispositivo sumiu/erro (fechar e reenumerar).
+    fn drenar_dualsense(handle: Handle, event: Handle) -> Option<bool> {
+        let mut ativo = false;
+        for rodada in 0..128 {
+            let mut buf = [0u8; 78];
+            let mut ov = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                event,
+            };
+            unsafe {
+                ResetEvent(event);
+                let ok = ReadFile(
+                    handle,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    std::ptr::null_mut(),
+                    &mut ov,
+                );
+                if ok == 0 {
+                    if GetLastError() != ERROR_IO_PENDING {
+                        return None;
+                    }
+                    let espera = if rodada == 0 { 125 } else { 0 };
+                    if WaitForSingleObject(event, espera) != WAIT_OBJECT_0 {
+                        // Sem report novo: cancela e confirma o
+                        // cancelamento antes de reusar o buffer.
+                        CancelIo(handle);
+                        let mut got = 0u32;
+                        GetOverlappedResult(handle, &mut ov, &mut got, 1);
+                        break;
+                    }
+                }
+                let mut got = 0u32;
+                if GetOverlappedResult(handle, &mut ov, &mut got, 0) == 0 {
+                    return None;
+                }
+                let n = (got as usize).min(buf.len());
+                if crate::atividade::dualsense_ativo(&buf[..n]) {
+                    ativo = true;
+                }
+            }
+        }
+        Some(ativo)
+    }
+
+    /// Thread de atividade do controle (1.6.0): DualSense via HID
+    /// + Xbox via XInput, polling ~8x/s. Conectar/desconectar sem
+    /// travar: erro de leitura fecha o handle e reenumera depois.
+    pub fn iniciar_monitor_controle(estado: crate::atividade::AtividadeCompartilhada) {
+        std::thread::spawn(move || {
+            // XInput e opcional: sem a DLL, so o DualSense conta.
+            let xinput_dll = Dll::load("xinput1_4.dll")
+                .or_else(|| Dll::load("xinput9_1_0.dll"));
+            let xinput_get: Option<XInputGetState> = xinput_dll
+                .as_ref()
+                .and_then(|d| d.proc("XInputGetState"))
+                .map(|p| unsafe { std::mem::transmute(p) });
+            let event = unsafe {
+                CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null())
+            };
+            let mut dualsense: Option<(Handle, &'static str)> = None;
+            let mut ultima_enumeracao: Option<std::time::Instant> = None;
+            loop {
+                let mut ativo = false;
+                let mut xbox_conectado = false;
+                if let Some(get_state) = xinput_get {
+                    for slot in 0..4u32 {
+                        let mut st = XInputState::default();
+                        if unsafe { get_state(slot, &mut st) } == 0 {
+                            xbox_conectado = true;
+                            let g = st.gamepad;
+                            if crate::atividade::xinput_ativo(
+                                g.buttons,
+                                g.thumb_lx,
+                                g.thumb_ly,
+                                g.thumb_rx,
+                                g.thumb_ry,
+                                g.left_trigger,
+                                g.right_trigger,
+                            ) {
+                                ativo = true;
+                            }
+                        }
+                    }
+                }
+                if dualsense.is_none()
+                    && ultima_enumeracao
+                        .map(|t| t.elapsed() >= std::time::Duration::from_secs(2))
+                        .unwrap_or(true)
+                {
+                    ultima_enumeracao = Some(std::time::Instant::now());
+                    dualsense = abrir_dualsense();
+                }
+                if let Some((handle, _)) = dualsense {
+                    match drenar_dualsense(handle, event) {
+                        Some(a) => ativo = ativo || a,
+                        None => {
+                            unsafe { CloseHandle(handle) };
+                            dualsense = None;
+                            ultima_enumeracao = Some(std::time::Instant::now());
+                        }
+                    }
+                }
+                {
+                    let mut e = estado.lock().unwrap();
+                    e.conectado = dualsense.is_some() || xbox_conectado;
+                    e.nome = match dualsense {
+                        Some((_, nome)) => Some(nome.to_string()),
+                        None if xbox_conectado => {
+                            Some("Controle Xbox (XInput)".to_string())
+                        }
+                        None => None,
+                    };
+                    if ativo {
+                        e.ultima_atividade = Some(std::time::Instant::now());
+                    }
+                }
+                // Com DualSense, a drenagem ja esperou ate 125 ms;
+                // sem ele, o sono mantem o polling em ~8x/s.
+                if dualsense.is_none() {
+                    std::thread::sleep(std::time::Duration::from_millis(125));
+                }
+            }
+        });
     }
 
     /// Data local (ano, mes, dia) pelo relogio do Windows; a conta

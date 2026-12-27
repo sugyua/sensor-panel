@@ -6,6 +6,7 @@
 //! numero inventado.
 
 pub mod alerta;
+pub mod atividade;
 pub mod atualizacao;
 pub mod clima;
 pub mod collector;
@@ -119,11 +120,14 @@ pub struct Snapshot {
     pub fps: FpsInfo,
     /// Resumo da ultima sessao de jogo encerrada (1.2.0 item 2).
     pub ultima_sessao: Option<sessao::ResumoSessao>,
-    /// Segundos desde a ultima interacao (teclado/mouse) na sessao
-    /// do Windows, via GetLastInputInfo sem admin (1.4.0 itens 8/10).
-    /// None fora do Windows/sem fonte: protecao por idle e tela de
+    /// Segundos desde a ultima atividade de verdade (1.6.0):
+    /// mouse/teclado do sistema inteiro (GetLastInputInfo) OU
+    /// controle (DualSense/Xbox), o que for mais recente.
+    /// None sem nenhuma fonte: protecao por idle e tela de
     /// descanso simplesmente nao entram, sem chutar tempo parado.
     pub idle_segundos: Option<u64>,
+    /// Detalhe da atividade por fonte (diagnostico, 1.6.0).
+    pub atividade: atividade::AtividadeInfo,
     pub disks: Vec<DiskInfo>,
     /// Motivos de campos null (fonte fechada, sem permissao etc.).
     pub notes: Vec<String>,
@@ -278,7 +282,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"power_pc_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"idle_segundos\":{},\"disks\":[{}],\"notes\":[{}]}}",
+        "{{\"schema\":3,\"cpu_name\":\"{}\",\"cpu_percent\":{:.1},\"cpu_cores\":{},\"cpu_temperature_c\":{},\"cpu_power_w\":{},\"cpu_clock_mhz\":{},\"cpu_fan_rpm\":{},\"cpu_sensor_source\":{},\"ram_total_bytes\":{},\"ram_used_bytes\":{},\"ram_total_gib\":{:.2},\"ram_used_gib\":{:.2},\"ram_used_percent\":{:.1},\"uptime_seconds\":{},\"gpu\":{},\"network\":{},\"power_total_w\":{},\"power_pc_w\":{},\"ping_ms\":{},\"fps\":{},\"ultima_sessao\":{},\"idle_segundos\":{},\"atividade\":{},\"disks\":[{}],\"notes\":[{}]}}",
         json_escape(&s.cpu_name),
         s.cpu_percent.clamp(0.0, 100.0),
         s.cpu_cores,
@@ -301,6 +305,7 @@ pub fn snapshot_to_json(s: &Snapshot) -> String {
         fps,
         ultima_sessao,
         s.idle_segundos.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+        s.atividade.to_json(s.idle_segundos),
         disks.join(","),
         notes.join(","),
     )
@@ -772,6 +777,12 @@ pub struct Config {
     /// consumo/custo do dia e clima), apos idle fora de jogo.
     pub descanso: bool,
     pub descanso_minutos: u32,
+    /// 1.6.0: marcador da migracao do padrao do descanso de
+    /// 10 para 5 min (pedido dele). Config antiga sem o marcador
+    /// e com o padrao antigo (10 ou ausente) vira 5; valor
+    /// customizado e preservado, e depois do marcador ate um
+    /// 10 escolhido de proposito fica.
+    pub descanso_padrao_5min: bool,
     /// 1.5.0: animacoes fluidas (graficos rolando via
     /// requestAnimationFrame). Desligada volta ao desenho de 1s.
     pub animacoes_fluidas: bool,
@@ -817,7 +828,8 @@ impl Default for Config {
             escurecer_parado_intensidade_percent: 50,
             pixel_shift: true,
             descanso: true,
-            descanso_minutos: 10,
+            descanso_minutos: 5,
+            descanso_padrao_5min: true,
             animacoes_fluidas: true,
             restante_pc_w: 45.0,
             eficiencia_fonte_percent: 87.0,
@@ -937,9 +949,18 @@ pub fn parse_config(text: &str) -> Config {
         .unwrap_or(d.escurecer_parado_intensidade_percent),
         pixel_shift: cfg_bool(text, "pixel_shift").unwrap_or(d.pixel_shift),
         descanso: cfg_bool(text, "descanso").unwrap_or(d.descanso),
-        descanso_minutos: cfg_num(text, "descanso_minutos")
-            .map(|v| (v as i64).clamp(1, 120) as u32)
-            .unwrap_or(d.descanso_minutos),
+        descanso_minutos: {
+            let bruto = cfg_num(text, "descanso_minutos")
+                .map(|v| (v as i64).clamp(1, 120) as u32);
+            let migrado = cfg_bool(text, "descanso_padrao_5min").unwrap_or(false);
+            match bruto {
+                // Padrao antigo (10) sem marcador: ele pediu 5.
+                Some(10) if !migrado => 5,
+                Some(v) => v,
+                None => d.descanso_minutos,
+            }
+        },
+        descanso_padrao_5min: true,
         animacoes_fluidas: cfg_bool(text, "animacoes_fluidas")
             .unwrap_or(d.animacoes_fluidas),
         restante_pc_w: cfg_num(text, "restante_pc_w")
@@ -958,7 +979,7 @@ pub fn parse_config(text: &str) -> Config {
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -986,6 +1007,7 @@ pub fn format_config(c: &Config) -> String {
         c.pixel_shift,
         c.descanso,
         c.descanso_minutos,
+        c.descanso_padrao_5min,
         c.animacoes_fluidas,
         c.restante_pc_w,
         c.eficiencia_fonte_percent,
@@ -1209,6 +1231,7 @@ mod tests {
             },
             ultima_sessao: None,
             idle_segundos: Some(42),
+            atividade: Default::default(),
             disks: vec![DiskInfo {
                 mount: "C:\\".into(),
                 total_bytes: 1_073_741_824_000,
@@ -1381,6 +1404,28 @@ mod tests {
     }
 
     #[test]
+    fn descanso_migra_padrao_antigo_10_para_5() {
+        // 1.6.0: config antiga no padrao (10 ou ausente) vira 5,
+        // que foi o que ele pediu; customizado fica; com o
+        // marcador, ate um 10 escolhido depois e preservado.
+        assert_eq!(parse_config("{\"descanso_minutos\": 10}").descanso_minutos, 5);
+        assert_eq!(parse_config("{}").descanso_minutos, 5);
+        assert_eq!(parse_config("{\"descanso_minutos\": 20}").descanso_minutos, 20);
+        assert_eq!(parse_config("{\"descanso_minutos\": 3}").descanso_minutos, 3);
+        assert_eq!(
+            parse_config("{\"descanso_minutos\": 10, \"descanso_padrao_5min\": true}")
+                .descanso_minutos,
+            10
+        );
+        // A config real dele (so campos antigos) migra para 5.
+        let dele = parse_config(
+            "{\"tamanho_letras_percent\": 120, \"iniciar_com_windows\": true}",
+        );
+        assert_eq!(dele.descanso_minutos, 5);
+        assert!(dele.descanso_padrao_5min);
+    }
+
+    #[test]
     fn config_ida_e_volta_e_lixo() {
         let c = Config {
             tamanho_letras_percent: 135,
@@ -1410,6 +1455,7 @@ mod tests {
             pixel_shift: false,
             descanso: false,
             descanso_minutos: 20,
+            descanso_padrao_5min: true,
             animacoes_fluidas: false,
             restante_pc_w: 60.0,
             eficiencia_fonte_percent: 90.0,
@@ -1432,7 +1478,7 @@ mod tests {
         assert!(d.protecao_noturna && d.noturno_inicio_hora == 23 && d.noturno_fim_hora == 7);
         assert!(d.noturno_intensidade_percent == 25 && d.escurecer_parado);
         assert!(d.escurecer_parado_minutos == 5 && d.pixel_shift);
-        assert!(d.descanso && d.descanso_minutos == 10);
+        assert!(d.descanso && d.descanso_minutos == 5);
         // 1.5.0: animacoes fluidas ligadas por padrao; config
         // antiga sem o campo tambem liga (padrao), desligar persiste.
         assert!(d.animacoes_fluidas);
@@ -1472,6 +1518,7 @@ mod tests {
             fps: FpsInfo { fps: Some(144.0), ..Default::default() },
             ultima_sessao: None,
             idle_segundos: None,
+            atividade: Default::default(),
             disks: vec![],
             notes: vec![],
         };

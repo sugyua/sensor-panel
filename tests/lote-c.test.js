@@ -36,7 +36,7 @@ const cfgPadrao = {
   protecao_noturna: true, noturno_inicio_hora: 23, noturno_fim_hora: 7,
   noturno_intensidade_percent: 25, escurecer_parado: true,
   escurecer_parado_minutos: 5, escurecer_parado_intensidade_percent: 50,
-  pixel_shift: true, descanso: true, descanso_minutos: 10,
+  pixel_shift: true, descanso: true, descanso_minutos: 5,
 };
 
 // Item 8: horario noturno com virada de meia-noite.
@@ -56,17 +56,22 @@ ok(intensidadeEscurecimento(cfgPadrao, 2, false, 9999, true, true) === 0,
    "Configuracoes abertas: nao escurece");
 ok(intensidadeEscurecimento(cfgPadrao, 15, false, 0, true, false) === 0,
    "tarde com interacao recente: sem escurecimento");
-// Parado: idle de verdade + carga baixa + sem jogo.
-ok(intensidadeEscurecimento(cfgPadrao, 15, false, 300, true, false) === 50,
-   "5 min parado com carga baixa: escurece 50%");
-ok(intensidadeEscurecimento(cfgPadrao, 15, false, 299, true, false) === 0,
+// Parado: idle de verdade + carga baixa + sem jogo. Desde a
+// 1.6.0 o escurecer-parado so entra com o descanso desligado
+// (com ele ligado, aos 5 min quem entra e o relogio).
+const cfgSemDescanso = Object.assign({}, cfgPadrao, {descanso: false});
+ok(intensidadeEscurecimento(cfgSemDescanso, 15, false, 300, true, false) === 50,
+   "5 min parado com carga baixa (sem descanso): escurece 50%");
+ok(intensidadeEscurecimento(cfgSemDescanso, 15, false, 299, true, false) === 0,
    "antes dos 5 min: nao escurece");
-ok(intensidadeEscurecimento(cfgPadrao, 15, false, 3600, false, false) === 0,
+ok(intensidadeEscurecimento(cfgSemDescanso, 15, false, 3600, false, false) === 0,
    "carga alta (trabalhando): nao escurece mesmo sem input");
-ok(intensidadeEscurecimento(cfgPadrao, 15, false, null, true, false) === 0,
+ok(intensidadeEscurecimento(cfgSemDescanso, 15, false, null, true, false) === 0,
    "sem fonte de idle: nao escurece no chute");
-ok(intensidadeEscurecimento(cfgPadrao, 2, false, 3600, true, false) === 50,
+ok(intensidadeEscurecimento(cfgSemDescanso, 2, false, 3600, true, false) === 50,
    "noturno + parado: vale o maior (50%)");
+ok(intensidadeEscurecimento(cfgPadrao, 15, false, 3600, true, false) === 0,
+   "descanso ligado: parado nao briga com o relogio");
 const cfgDesligado = Object.assign({}, cfgPadrao,
   {protecao_noturna: false, escurecer_parado: false});
 ok(intensidadeEscurecimento(cfgPadrao, 15, false, 3600, true, false, true) === 0,
@@ -105,11 +110,11 @@ ok(html.includes("CFG_RELER_CHAVES") && html.includes("5000"),
    "tela percebe tema/layout/modo trocados pelo celular (releitura 5s)");
 
 // Item 10: descanso so fora de jogo, apos idle, nunca por cima.
-ok(descansoDeveMostrar(cfgPadrao, false, 600, false, false),
-   "10 min parado fora de jogo: descanso entra");
+ok(descansoDeveMostrar(cfgPadrao, false, 300, false, false),
+   "5 min parado fora de jogo: descanso entra (1.6.0)");
 ok(!descansoDeveMostrar(cfgPadrao, true, 3600, false, false),
    "jogando: descanso nunca entra");
-ok(!descansoDeveMostrar(cfgPadrao, false, 599, false, false) &&
+ok(!descansoDeveMostrar(cfgPadrao, false, 299, false, false) &&
    !descansoDeveMostrar(cfgPadrao, false, null, false, false),
    "antes do tempo ou sem fonte de idle: nao entra");
 ok(!descansoDeveMostrar(cfgPadrao, false, 3600, true, false) &&
@@ -137,10 +142,10 @@ ok(bin.includes("get_clima") && bin.includes("ClimaCache"),
    "comando de clima com cache no Rust (busca em segundo plano)");
 
 // Versao 1.4.0 na tela e padroes documentados na config.
-ok(html.includes("Sensor Panel 1.5.6") && !html.includes("Sensor Panel 1.5.5"),
-   "versao 1.5.6 na tela");
-ok(lib.includes("noturno_inicio_hora: 23") && lib.includes("descanso_minutos: 10"),
-   "padroes 1.4.0 no nucleo (23h-7h leve, descanso 10 min)");
+ok(html.includes("Sensor Panel 1.6.0") && !html.includes("Sensor Panel 1.5.6"),
+   "versao 1.6.0 na tela");
+ok(lib.includes("noturno_inicio_hora: 23") && lib.includes("descanso_minutos: 5"),
+   "padroes no nucleo (23h-7h leve, descanso 5 min desde a 1.6.0)");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes do lote C passaram");

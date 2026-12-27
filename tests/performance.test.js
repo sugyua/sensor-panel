@@ -152,6 +152,10 @@ ok(stats.canvasDrawOps < 900,
 resetStats();
 for (let i = 0; i < 4; i++) sandbox.__api.clockTick();
 ok(stats.textWrites <= 2, "relogio: no maximo 1 escrita/s (" + stats.textWrites + " em 4 chamadas)");
-ok(!intervals.includes(250), "relogio nao acorda 4x/s (intervalos: " + intervals.join(",") + ")");
+// 1.6.0: existe UM intervalo de 250ms, o de atividade, que so
+// pede leitura com o descanso ou as Configuracoes abertos (fora
+// disso retorna na hora). O relogio continua 1x/s.
+ok(intervals.filter(ms => ms === 250).length === 1,
+   "so o intervalo de atividade acorda 4x/s, e so com descanso/config abertos (intervalos: " + intervals.join(",") + ")");
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }
 console.log("todos os testes de performance passaram");

@@ -55,6 +55,9 @@ pub struct Collector {
     eficiencia_fonte_percent: f64,
     incluir_monitores: bool,
     monitores_w: f64,
+    /// 1.6.0: estado do controle (thread em win.rs). None no CLI:
+    /// ai o idle e so mouse/teclado, como antes.
+    atividade: Option<crate::atividade::AtividadeCompartilhada>,
 }
 
 impl Collector {
@@ -89,7 +92,14 @@ impl Collector {
             eficiencia_fonte_percent: crate::Config::default().eficiencia_fonte_percent,
             incluir_monitores: crate::Config::default().incluir_monitores,
             monitores_w: crate::Config::default().monitores_w,
+            atividade: None,
         }
+    }
+
+    /// 1.6.0: liga o estado do controle ao snapshot (a interface
+    /// cria o estado e a thread de leitura; o CLI nao usa).
+    pub fn set_atividade(&mut self, estado: crate::atividade::AtividadeCompartilhada) {
+        self.atividade = Some(estado);
     }
 
     pub fn set_ping_host(&mut self, host: &str) {
@@ -618,6 +628,25 @@ impl Collector {
         if ping_ms.is_none() {
             notes.push("ping_ms: sem resposta (internet?)".into());
         }
+        // 1.6.0: idle unificado mouse/teclado + controle. Com o
+        // controle em uso, o descanso nao entra mesmo com o
+        // mouse parado ha muito tempo (e vice-versa).
+        let (idle_segundos, atividade) = match &self.atividade {
+            Some(estado) => crate::atividade::AtividadeInfo::montar(
+                win::idle_segundos(),
+                &estado.lock().unwrap(),
+                Instant::now(),
+            ),
+            None => {
+                let sistema = win::idle_segundos();
+                let (unificado, info) = crate::atividade::AtividadeInfo::montar(
+                    sistema,
+                    &crate::atividade::EstadoControle::default(),
+                    Instant::now(),
+                );
+                (unificado, info)
+            }
+        };
         let gpu_temp_c = gpu.as_ref().and_then(|g| g.temperature_c);
         let fps = self.fps(&mut notes, gpu_temp_c, cpu_temperature_c, power_pc_w);
 
@@ -646,7 +675,8 @@ impl Collector {
             ping_ms,
             fps,
             ultima_sessao: self.ultima_sessao.clone(),
-            idle_segundos: win::idle_segundos(),
+            idle_segundos,
+            atividade,
             disks: list,
             notes,
         }

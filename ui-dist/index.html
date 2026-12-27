@@ -625,7 +625,7 @@
     <p class="dica" id="rs-dica">Clique ou aperte uma tecla para fechar · fecha sozinho em 30s</p>
   </div>
 </div>
-<div id="descanso" title="Tela de descanso: mexa no mouse/teclado ou abra um jogo para sair">
+<div id="descanso" title="Tela de descanso: mexa no mouse/teclado/controle ou abra um jogo para sair">
   <div id="descanso-conteudo">
     <div id="descanso-relogio">--:--</div>
     <div id="descanso-data">--</div>
@@ -635,7 +635,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.5.6 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.6.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -716,19 +716,24 @@
       <input type="checkbox" id="cfg-descanso"></label>
     <label>Descanso: depois de (minutos parado)
       <input type="number" id="cfg-descanso-minutos" min="1" max="120" step="1"></label>
+    <p class="dica" id="atividade-diagnostico">Atividade: conferindo…</p>
     <p class="dica">Padrões: noturno das 23h às 7h com 25% (leve, e
       pausa sozinho no modo jogo para não atrapalhar a madrugada);
-      parado escurece 50% após 5 min sem jogo, sem teclado/mouse e
-      com carga baixa; pixel shift desloca o conteúdo até 2 px em
-      ciclo de 1 min, sem cortar nada nas bordas. A tela de descanso
-      (relógio, consumo/custo do dia e clima da Penha Circular via
+      parado escurece 50% após 5 min sem jogo, sem atividade e
+      com carga baixa (só se a tela de descanso estiver desligada:
+      com ela ligada, quem entra aos 5 min é o relógio); pixel
+      shift desloca o conteúdo até 2 px em ciclo de 1 min, sem
+      cortar nada nas bordas. A tela de descanso (relógio,
+      consumo/custo do dia e clima da Penha Circular via
       Open-Meteo, coordenadas aproximadas do bairro, cache de
-      30 min) entra após 10 min parado fora de jogo, nunca por cima
-      do modo jogo, e sai com jogo ou interação. Sem internet, o
-      clima some e o resto continua. Tudo aqui é desligável.</p>
+      30 min) entra após 5 min sem nenhuma atividade — mouse,
+      teclado ou controle (DualSense/Xbox) — fora de jogo, nunca
+      por cima do modo jogo, e sai na hora com qualquer atividade.
+      Sem internet, o clima some e o resto continua. Tudo aqui é
+      desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.5.6.</span>
+      <span id="update-status">Versão atual 1.6.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1056,7 +1061,8 @@ function intensidadeEscurecimento(cfg, hora, jogando, idleSegundos, cargaBaixa, 
   // Com o descanso aberto, o escurecimento de parado nao entra:
   // o descanso ja e uma tela minima e escura (e o pixel shift
   // continua movendo o relogio). O noturno leve continua valendo.
-  if (!descansoAberto && cfg.escurecer_parado && idleSegundos != null && cargaBaixa &&
+  if (!descansoAberto && !cfg.descanso && cfg.escurecer_parado &&
+      idleSegundos != null && cargaBaixa &&
       idleSegundos >= (cfg.escurecer_parado_minutos || 5) * 60) {
     intensidade = Math.max(intensidade, cfg.escurecer_parado_intensidade_percent || 0);
   }
@@ -1070,12 +1076,28 @@ function pixelShiftPosicao(agoraSegundos) {
   const i = Math.floor(agoraSegundos / 60) % PIXEL_SHIFT_POSICOES.length;
   return PIXEL_SHIFT_POSICOES[(i + PIXEL_SHIFT_POSICOES.length) % PIXEL_SHIFT_POSICOES.length];
 }
-// Tela de descanso: so fora de jogo, com idle de verdade, e nunca
-// por cima das Configuracoes nem do resumo da sessao.
+// Tela de descanso: so fora de jogo, com idle de verdade
+// (unificado: mouse/teclado/controle, 1.6.0), e nunca por cima
+// das Configuracoes nem do resumo da sessao. Padrao 5 min.
 function descansoDeveMostrar(cfg, jogando, idleSegundos, configAberta, resumoAberto) {
   return !!(cfg.descanso && !jogando && idleSegundos != null &&
-    idleSegundos >= (cfg.descanso_minutos || 10) * 60 &&
+    idleSegundos >= (cfg.descanso_minutos || 5) * 60 &&
     !configAberta && !resumoAberto);
+}
+// Diagnostico de atividade (so nas Configuracoes): ultima
+// atividade ha Xs e de qual fonte, e se ha controle conectado.
+// So o instante e mostrado, nunca qual tecla/botao foi apertado.
+function textoAtividade(a) {
+  if (!a) return "Atividade: sem leitura.";
+  const fonte = a.fonte_ultima === "controle" ? "controle"
+    : a.fonte_ultima === "mouse-teclado" ? "mouse/teclado" : null;
+  let texto = a.idle_segundos != null && fonte
+    ? "Última atividade há " + a.idle_segundos + "s (" + fonte + ")."
+    : "Última atividade: sem fonte de idle.";
+  texto += a.controle_conectado
+    ? " Controle conectado: " + (a.controle_nome || "sim") + "."
+    : " Nenhum controle detectado (DualSense/Xbox).";
+  return texto;
 }
 // Linha do clima do descanso. Sem clima (offline/cache velho) =
 // "" e a linha some: nunca numero inventado.
@@ -1628,7 +1650,8 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            protecao_noturna: true, noturno_inicio_hora: 23, noturno_fim_hora: 7,
            noturno_intensidade_percent: 25, escurecer_parado: true,
            escurecer_parado_minutos: 5, escurecer_parado_intensidade_percent: 50,
-           pixel_shift: true, descanso: true, descanso_minutos: 10,
+           pixel_shift: true, descanso: true, descanso_minutos: 5,
+           descanso_padrao_5min: true,
            animacoes_fluidas: true, restante_pc_w: 45,
            eficiencia_fonte_percent: 87, incluir_monitores: false,
            monitores_w: 75};
@@ -2107,6 +2130,30 @@ function avaliarProtecaoEDescanso(s) {
   if (Date.now() - _ultimaBuscaClima >= 60000) buscarClimaDescanso();
 }
 $("descanso").addEventListener("click", fecharDescansoManual);
+// 1.6.0: com o descanso aberto, confere a atividade a cada
+// 250 ms para acordar na hora com mouse/teclado/controle, sem
+// esperar o tick de 1s. Com as Configuracoes abertas, alimenta
+// o diagnostico de atividade. Fora disso, nao pede nada.
+let _atividadeTextoAtual = null;
+setInterval(async () => {
+  const configAberta = $("config").classList.contains("aberto");
+  if (!_descansoAberto && !configAberta) return;
+  try {
+    const a = JSON.parse(await invoke("atividade_status"));
+    if (_descansoAberto && a.idle_segundos != null &&
+        a.idle_segundos < (cfg.descanso_minutos || 5) * 60) {
+      _descansoAberto = false;
+      $("descanso").classList.remove("aberto");
+    }
+    if (configAberta) {
+      const texto = textoAtividade(a);
+      if (texto !== _atividadeTextoAtual) {
+        _atividadeTextoAtual = texto;
+        $("atividade-diagnostico").textContent = texto;
+      }
+    }
+  } catch (e) { /* sem leitura: o tick de 1s continua valendo */ }
+}, 250);
 
 function render(s) {
   ultimoSnapshotEm = agoraMs();
@@ -2238,7 +2285,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.5.6 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.6.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);

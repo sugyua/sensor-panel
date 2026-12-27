@@ -1,4 +1,4 @@
-Sensor Panel 1.5.6 — Rust
+Sensor Panel 1.6.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,17 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.6.0 — atividade de verdade
+  - A tela de descanso (relógio) entra após 5 minutos sem
+    nenhuma atividade: mouse/teclado do sistema inteiro e
+    controle (DualSense PS5 USB/Bluetooth via HID, sem admin
+    nem driver novo; Xbox via XInput). Botão, gatilho ou
+    analógico fora da zona morta (drift não conta) zera o
+    timer; qualquer atividade acorda na hora. Jogando, o
+    descanso nunca entra por cima. Só o instante da atividade
+    é guardado. Diagnóstico nas Configurações. Padrão antigo
+    de 10 min migra para 5; customizado é preservado.
 
 NOVIDADES DA 1.5.6 — animação ainda mais leve
   - Frame time a ~20 desenhos/s, secundários a ~5/s e barras

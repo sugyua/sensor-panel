@@ -16,6 +16,20 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.6.0 — atividade de verdade
+
+- A tela de descanso (relógio) entra após **5 minutos sem
+  nenhuma atividade**: mouse e teclado do sistema inteiro
+  (`GetLastInputInfo`) **e controle** — DualSense (PS5, USB e
+  Bluetooth, via HID cru sem admin/driver novo) e Xbox (XInput).
+  Qualquer botão, gatilho ou analógico fora da zona morta
+  (drift não conta) zera o timer; qualquer atividade acorda na
+  hora. Jogando, o descanso nunca entra por cima. Só o instante
+  da atividade é guardado, nunca qual tecla/botão foi apertado.
+  Diagnóstico nas Configurações ("última atividade há Xs
+  (fonte)" + controle conectado). Config antiga no padrão de
+  10 min migra para 5; valor customizado é preservado.
+
 ## Novidades da 1.5.6 — animação ainda mais leve
 
 - Frame time a ~20 desenhos/s, secundários a ~5/s, barras com
