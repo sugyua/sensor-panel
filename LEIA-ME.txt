@@ -1,4 +1,4 @@
-Sensor Panel 1.6.2 — Rust
+Sensor Panel 1.6.3 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,13 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.6.3 — clima de verdade na espera
+  - Clima da tela de descanso buscado ao abrir o painel e
+    renovado a cada 15 min, com a última leitura salva em
+    clima.json (sobrevive a restart; velha mostra a idade,
+    com mais de 3 h some). Linha vazia ao entrar na espera
+    repede em 5 s. Falha de rede: nova tentativa em ~5 min.
 
 NOVIDADES DA 1.6.2 — relógio de descanso gigante, com segundos
   - Tela de descanso aproveitando a telinha: relógio dominante
@@ -128,7 +135,7 @@ NOVIDADES DA 1.4.0 — proteção da telinha, celular e descanso
     custo do dia (conta de luz existente, soma CPU+GPU) e clima da
     Penha Circular/Rio via Open-Meteo (grátis, sem chave,
     coordenadas aproximadas do bairro -22.84/-43.28, cache de
-    30 min; a busca só acontece com o descanso visível). Entra
+    15 min; busca ao abrir o painel). Entra
     após 10 min parado fora de jogo (ajustável/desligável), nunca
     por cima do modo jogo, e sai com jogo, clique ou tecla. Sem
     internet, o clima some e o resto continua, sem erro na tela.

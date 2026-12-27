@@ -631,7 +631,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.6.2 · Rust</span>
+  <span id="foot-left">Sensor Panel 1.6.3 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -729,7 +729,7 @@
       desligável.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.6.2.</span>
+      <span id="update-status">Versão atual 1.6.3.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1099,13 +1099,16 @@ function textoAtividade(a) {
 // "" e a linha some: nunca numero inventado.
 function textoClima(clima) {
   if (!clima || clima.temperatura_c == null) return "";
-  let texto = num(clima.temperatura_c) + "°C";
+  let texto = "Penha Circular · " + num(clima.temperatura_c) + "°C";
   if (clima.descricao) texto += " · " + clima.descricao;
   const extras = [];
   if (clima.sensacao_c != null) extras.push("sensação " + num(clima.sensacao_c) + "°C");
   if (clima.umidade_percent != null) extras.push("umidade " + num(clima.umidade_percent) + "%");
+  // Leitura mais velha que a validade (15 min): rotula a idade em
+  // vez de fingir clima atual (teto de 3 h no Rust).
+  if (clima.idade_segundos != null && clima.idade_segundos >= 900)
+    extras.push("atualizado há " + Math.round(clima.idade_segundos / 60) + " min");
   if (extras.length) texto += " <small>(" + extras.join(" · ") + ")</small>";
-  texto += " <small>· Penha Circular</small>";
   return texto;
 }
 function frametimeMs(fps) {
@@ -2058,6 +2061,7 @@ $("resumo-sessao").addEventListener("click", fecharResumo);
 // ---- Protecao da telinha + tela de descanso (1.4.0 itens 8/10) ----
 let _dimAtual = -1, _descansoAberto = false, _descansoSuprimidoAte = 0;
 let _climaVisivel = null, _consumoVisivel = null, _ultimaBuscaClima = 0;
+let _intervaloBuscaClima = 60000;
 async function buscarClimaDescanso() {
   _ultimaBuscaClima = Date.now();
   try {
@@ -2066,6 +2070,10 @@ async function buscarClimaDescanso() {
     const el = $("descanso-clima");
     el.innerHTML = texto;
     const visivel = !!texto;
+    // Sem linha ainda (cache frio): repede em 5 s ate aparecer,
+    // em vez de esperar 60 s (era o buraco do print sem clima).
+    // O Rust segura o ritmo real da rede (cache/backoff).
+    _intervaloBuscaClima = visivel ? 60000 : 5000;
     if (visivel !== _climaVisivel) {
       _climaVisivel = visivel;
       el.style.display = visivel ? "block" : "none";
@@ -2135,9 +2143,10 @@ function avaliarProtecaoEDescanso(s) {
     _consumoVisivel = false;
     consumoEl.style.display = "none";
   }
-  // Clima: pede ao entrar e de minuto em minuto enquanto visivel;
-  // o cache de 30 min (e o de falha) fica no Rust.
-  if (Date.now() - _ultimaBuscaClima >= 60000) buscarClimaDescanso();
+  // Clima: pede ao entrar e de minuto em minuto enquanto visivel
+  // (5 s enquanto a linha estiver vazia); cache de 15 min e
+  // backoff de falha ficam no Rust, que tambem busca ao abrir.
+  if (Date.now() - _ultimaBuscaClima >= _intervaloBuscaClima) buscarClimaDescanso();
 }
 $("descanso").addEventListener("click", fecharDescansoManual);
 // 1.6.0: com o descanso aberto, confere a atividade a cada
@@ -2296,7 +2305,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.6.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 1.6.3 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
   avaliarProtecaoEDescanso(s);

@@ -131,19 +131,31 @@ const climaTexto = textoClima({temperatura_c: 27.4, descricao: "parcialmente nub
 ok(climaTexto.includes("27°C") && climaTexto.includes("parcialmente nublado") &&
    climaTexto.includes("sensação 31°C") && climaTexto.includes("Penha Circular"),
    "clima com temperatura/descricao/sensacao/umidade/local: " + climaTexto);
-ok(clima.includes("api.open-meteo.com") && clima.includes("CACHE_SECS: u64 = 1800") &&
+ok(clima.includes("api.open-meteo.com") && clima.includes("CACHE_SECS: u64 = 900") &&
    clima.includes("-22.84") && clima.includes("-43.28"),
-   "Open-Meteo sem chave, Penha Circular aproximada, cache 30 min");
+   "Open-Meteo sem chave, Penha Circular aproximada, cache 15 min");
 ok(html.includes('id="descanso"') && html.includes('id="descanso-relogio"') &&
    html.includes('id="descanso-clima"') && html.includes('id="descanso-consumo"') &&
    html.includes('id="cfg-descanso"'),
    "tela de descanso com relogio/clima/consumo + opcao nas Configuracoes");
 ok(bin.includes("get_clima") && bin.includes("ClimaCache"),
    "comando de clima com cache no Rust (busca em segundo plano)");
+// 1.6.3: clima ao abrir + persistido + repede rapido sem linha.
+ok(bin.includes("buscar_clima_se_preciso") && bin.includes("clima.json") &&
+   bin.includes("com_salvo") && clima.includes("parse_salvo") &&
+   clima.includes("tentar_iniciar_busca") && clima.includes("TETO_SECS"),
+   "clima: busca ao abrir, persiste em clima.json, uma busca por vez");
+ok(html.includes("_intervaloBuscaClima") && html.includes("idade_segundos"),
+   "tela repede clima em 5s sem linha e rotula idade da leitura");
+const climaVelho = textoClima({temperatura_c: 29, descricao: "céu limpo",
+  idade_segundos: 2700});
+ok(climaVelho.startsWith("Penha Circular · 29°C · céu limpo") &&
+   climaVelho.includes("atualizado há 45 min"),
+   "clima velho rotulado com idade: " + climaVelho);
 
 // Versao 1.4.0 na tela e padroes documentados na config.
-ok(html.includes("Sensor Panel 1.6.2") && !html.includes("Sensor Panel 1.6.1"),
-   "versao 1.6.2 na tela");
+ok(html.includes("Sensor Panel 1.6.3") && !html.includes("Sensor Panel 1.6.2"),
+   "versao 1.6.3 na tela");
 // 1.6.2: relogio do descanso gigante com segundos.
 ok(html.includes('id="descanso-segundos"') &&
    html.includes("atualizarRelogioDescanso") &&

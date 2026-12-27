@@ -16,6 +16,19 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.6.3 — clima de verdade na espera
+
+- A linha do clima da tela de descanso agora aparece de verdade:
+  a busca começa **ao abrir o painel** e renova a cada **15 min**
+  (o dado atual do Open-Meteo muda nessa escala), a última
+  leitura boa fica salva em `clima.json` ao lado do exe
+  (sobrevive a restart; mais velha que 15 min mostra a idade,
+  com mais de 3 h some em vez de fingir atual) e, se a linha
+  estiver vazia ao entrar na espera, a tela repede em 5 s em vez
+  de 60 s. Falha de rede tenta de novo em ~5 min, sem martelar
+  a API. Antes a busca só disparava ao entrar no descanso e o
+  print segundos depois saía sem clima.
+
 ## Novidades da 1.6.2 — relógio de descanso gigante, com segundos
 
 - A tela de descanso aproveita a telinha de verdade: relógio
@@ -125,7 +138,7 @@ Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 - **Tela de descanso** fora de jogo: relógio grande, consumo/custo
   do dia e clima da Penha Circular/Rio via
   [Open-Meteo](https://open-meteo.com/) (grátis, sem chave,
-  coordenadas aproximadas do bairro, cache de 30 min). Entra após
+  coordenadas aproximadas do bairro, cache de 15 min, busca ao abrir). Entra após
   10 min parado (ajustável/desligável), nunca por cima do modo
   jogo, sai com jogo ou interação; sem internet, o clima some e o
   resto funciona.

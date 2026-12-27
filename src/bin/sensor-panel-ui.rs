@@ -8,6 +8,7 @@
 //!   consumo.json       conta de luz acumulada por dia (1.1.0)
 //!   ultima-sessao.json resumo da ultima sessao de jogo (1.2.0)
 //!   historico-jogos.json sessoes por jogo, ultimas 20/jogo (1.3.0)
+//!   clima.json         ultima leitura boa do clima (1.6.3)
 //!   atualizacao/       preparo/backup da atualizacao (1.1.0)
 //! Servidor do celular: desligado por padrao, so rede local, com
 //! senha; o QR leva so a URL.
@@ -22,6 +23,8 @@
 //! 1.6.0: atividade de verdade (mouse/teclado do sistema inteiro
 //! + DualSense/Xbox) para o descanso de 5 min nao entrar com ele
 //! jogando no controle.
+//! 1.6.3: clima buscado ao abrir e a cada 15 min (persistido em
+//! clima.json), para a linha ja existir quando a espera entrar.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -86,7 +89,7 @@ struct AppState {
     phone_url: Mutex<Option<String>>,
     phone_erro: Mutex<Option<String>>,
     update: Arc<Mutex<UpdateState>>,
-    /// Clima da tela de descanso (1.4.0 item 10), cache 30 min.
+    /// Clima da tela de descanso (1.4.0 item 10), cache 15 min.
     clima: Arc<Mutex<ClimaCache>>,
     /// Atividade do controle (1.6.0), thread em win.rs.
     atividade: sensor_core::atividade::AtividadeCompartilhada,
@@ -208,26 +211,36 @@ fn resumo_celular_json() -> String {
     )
 }
 
-/// Clima da tela de descanso (item 10): devolve o cache na hora e,
-/// se estiver velho, busca em segundo plano (Open-Meteo, Penha
-/// Circular aproximada). Sem rede = "null" e a tela esconde a
-/// linha do clima; o resto do descanso funciona igual.
+fn clima_path() -> PathBuf {
+    exe_dir().join("clima.json")
+}
+
+/// Uma rodada de busca se o cache pedir (uma por vez, guard no
+/// cache). Sucesso persiste em clima.json para sobreviver a
+/// restart. Roda em thread de fundo: nunca trava a interface.
+fn buscar_clima_se_preciso(cache: &Arc<Mutex<ClimaCache>>) {
+    if !cache.lock().unwrap().tentar_iniciar_busca(agora_unix()) {
+        return;
+    }
+    let resultado = clima::buscar_agora(agora_unix());
+    if let Some(c) = &resultado {
+        let _ = std::fs::write(clima_path(), c.to_json());
+    }
+    cache.lock().unwrap().registrar(resultado, agora_unix());
+}
+
+/// Clima da tela de descanso (item 10): devolve o cache na hora
+/// (com idade, se velho) e dispara renovacao em segundo plano se
+/// passou de 15 min — inclusive ao entrar na espera. Sem dado =
+/// "null" e a tela esconde a linha; o resto funciona igual.
 #[tauri::command]
 fn get_clima(state: tauri::State<'_, AppState>) -> String {
     let agora = agora_unix();
-    let (atual, precisa) = {
-        let cache = state.clima.lock().unwrap();
-        (cache.atual(agora), cache.precisa_buscar(agora))
-    };
-    if precisa {
-        let clima = state.clima.clone();
-        std::thread::spawn(move || {
-            let resultado = clima::buscar_agora(agora_unix());
-            clima.lock().unwrap().registrar(resultado, agora_unix());
-        });
-    }
+    let atual = state.clima.lock().unwrap().atual(agora);
+    let cache = state.clima.clone();
+    std::thread::spawn(move || buscar_clima_se_preciso(&cache));
     match atual {
-        Some(c) => c.to_json(),
+        Some(c) => c.to_json_em(agora),
         None => "null".into(),
     }
 }
@@ -1037,9 +1050,26 @@ fn main() {
         phone_url: Mutex::new(None),
         phone_erro: Mutex::new(None),
         update,
-        clima: Arc::new(Mutex::new(ClimaCache::default())),
+        clima: Arc::new(Mutex::new(ClimaCache::com_salvo(
+            std::fs::read_to_string(clima_path())
+                .ok()
+                .and_then(|t| clima::parse_salvo(&t)),
+        ))),
         atividade,
     };
+    // Clima (1.6.3): busca ao abrir e renova a cada 15 min em
+    // segundo plano, para a linha ja existir quando a espera
+    // entrar (antes so buscava ao entrar e a tela repedia 60 s
+    // depois: print sem clima). Falha espera ~5 min (backoff no
+    // cache); a thread so acorda a cada 30 s para conferir.
+    {
+        let cache = state.clima.clone();
+        std::thread::spawn(move || loop {
+            buscar_clima_se_preciso(&cache);
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        });
+    }
+
     // Celular so sobe se a config dele ja estiver ligada (padrao: nao).
     sync_phone(&state);
 
