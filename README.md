@@ -16,6 +16,13 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 1.9.1 — correção da página do canal
+
+- A página pública do canal entrega as views no formato direto
+  (`"viewCountText":"2.358 visualizações"`), que o parser da
+  1.9.0 não reconhecia — a página do canal nunca apareceria na
+  espera. Parser corrigido e testado com o formato real.
+
 ## Novidades da 1.9.0 — widgets na espera, perfis por jogo, discos
 
 - **Páginas de widgets na espera**: a tela de descanso gira entre

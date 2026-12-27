@@ -95,20 +95,29 @@ pub struct CanalInfo {
     pub atualizado_unix: u64,
 }
 
-/// Numero dentro de um bloco "...CountText":{"simpleText":"1.234
-/// visualizações"} ou {"runs":[{"text":"1.234"}]}. So digitos do
-/// primeiro numero; sem bloco = None (nada chutado).
+/// Numero de um "...CountText" da pagina publica, nos formatos
+/// reais: direto ("viewCountText":"2.358 visualizações", conferido
+/// na pagina do canal em 27/12/2026), simpleText ou runs/text.
+/// So digitos do primeiro numero; sem bloco = None (nada chutado).
 fn numero_do_bloco(html: &str, chave: &str) -> Option<u64> {
     let at = html.find(&format!("\"{chave}\""))?;
     let trecho = &html[at..(at + 300).min(html.len())];
-    let texto_at = trecho
-        .find("\"simpleText\":\"")
-        .or_else(|| trecho.find("\"text\":\""))?;
-    let resto = &trecho[texto_at..];
-    let abre = resto.find("\":\"")? + 3;
-    let valor = &resto[abre..];
-    let fim = valor.find('"').unwrap_or(valor.len());
-    let bruto = &valor[..fim];
+    // Formato direto: a chave ja vem seguida de :\"valor\".
+    let direto = format!("\"{chave}\":\"");
+    let bruto = if trecho.starts_with(&direto) {
+        let valor = &trecho[direto.len()..];
+        let fim = valor.find('"').unwrap_or(valor.len());
+        &valor[..fim]
+    } else {
+        let texto_at = trecho
+            .find("\"simpleText\":\"")
+            .or_else(|| trecho.find("\"text\":\""))?;
+        let resto = &trecho[texto_at..];
+        let abre = resto.find("\":\"")? + 3;
+        let valor = &resto[abre..];
+        let fim = valor.find('"').unwrap_or(valor.len());
+        &valor[..fim]
+    };
     // "1.234.567 visualizações" / "12 mil inscritos" (abreviado nao
     // vira numero exato: so aceita digitos e separadores).
     let mut tokens = bruto.split_whitespace();
@@ -357,6 +366,13 @@ mod tests {
         let abreviado = r#"{"viewCountText":{"simpleText":"1,2 mi de visualizações"}}"#;
         assert_eq!(parse_canal_html(abreviado, 0), None);
         assert_eq!(parse_canal_html("<html>sem dados</html>", 0), None);
+        // Formato real da pagina /about (conferido em 27/12/2026):
+        // valor direto na chave, sem simpleText.
+        let real = r#"{"subscriberCountText":"25 inscritos","videoCountText":"33 vídeos","viewCountText":"2.358 visualizações"}"#;
+        let info = parse_canal_html(real, 2000).unwrap();
+        assert_eq!(info.views, 2358);
+        assert_eq!(info.inscritos, Some(25));
+        assert_eq!(info.videos, Some(33));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-Sensor Panel 1.9.0 — Rust
+Sensor Panel 1.9.1 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,10 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 1.9.1 — correção da página do canal
+  - Parser das views ajustado ao formato real da página
+    pública do canal; sem isso a página do canal não aparecia.
 
 NOVIDADES DA 1.9.0 — widgets na espera, perfis por jogo, discos
   - Espera com páginas que giram: relógio/clima (principal),
