@@ -13,6 +13,7 @@ pub mod discos;
 pub mod collector;
 pub mod energia;
 pub mod perfis;
+pub mod personalizacao;
 pub mod phone;
 pub mod sessao;
 pub mod widgets;
@@ -733,7 +734,13 @@ pub fn power_pc_total(
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub tamanho_letras_percent: u32,
-    pub tema: String, // "escuro" | "claro" | "daltonico"
+    pub tema: String, // ver TEMAS (2.0.0: presets novos)
+    /// 2.0.0 item 10: cor de destaque editavel (#rrggbb) ou ""
+    /// para a cor padrao do tema. Vale no painel e no celular.
+    pub cor_destaque: String,
+    /// 2.0.0 item 10: quanto escurecer atras da foto de fundo
+    /// da espera (0-85%) para o relogio continuar legivel.
+    pub espera_foto_escurecer_percent: u32,
     pub tarifa_kwh: f64,
     pub avisos: bool,
     pub som_aviso: bool,
@@ -825,6 +832,8 @@ impl Default for Config {
         Config {
             tamanho_letras_percent: 120,
             tema: "escuro".into(),
+            cor_destaque: String::new(),
+            espera_foto_escurecer_percent: 55,
             tarifa_kwh: 1.2298,
             avisos: true,
             som_aviso: true,
@@ -923,11 +932,17 @@ pub fn parse_config(text: &str) -> Config {
         tamanho_letras_percent: cfg_num(text, "tamanho_letras_percent")
             .map(|v| (v as u32).clamp(90, 150))
             .unwrap_or(d.tamanho_letras_percent),
-        tema: if ["escuro", "claro", "daltonico"].contains(&tema.as_str()) {
+        tema: if TEMAS.contains(&tema.as_str()) {
             tema
         } else {
             d.tema
         },
+        cor_destaque: cfg_str(text, "cor_destaque")
+            .filter(|c| cor_hex_valida(c))
+            .unwrap_or_default(),
+        espera_foto_escurecer_percent: cfg_num(text, "espera_foto_escurecer_percent")
+            .map(|v| (v as i64).clamp(0, 85) as u32)
+            .unwrap_or(d.espera_foto_escurecer_percent),
         tarifa_kwh: cfg_num(text, "tarifa_kwh")
             .filter(|v| *v > 0.0 && *v < 100.0)
             .unwrap_or(d.tarifa_kwh),
@@ -1039,7 +1054,7 @@ pub fn parse_config(text: &str) -> Config {
 
 pub fn format_config(c: &Config) -> String {
     format!(
-        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"alerta_temp_c\": {},\n  \"alerta_vram_percent\": {},\n  \"alerta_disco_percent\": {},\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {},\n  \"espera_pagina_segundos\": {},\n  \"espera_pagina_agenda\": {},\n  \"espera_pagina_canal\": {},\n  \"espera_pagina_musica\": {},\n  \"disco_aviso_dias\": {}\n}}\n",
+        "{{\n  \"tamanho_letras_percent\": {},\n  \"tema\": \"{}\",\n  \"tarifa_kwh\": {},\n  \"avisos\": {},\n  \"som_aviso\": {},\n  \"celular_ligado\": {},\n  \"celular_porta\": {},\n  \"celular_senha\": \"{}\",\n  \"ping_host\": \"{}\",\n  \"iniciar_com_windows\": {},\n  \"atalho_oficial\": {},\n  \"modo_jogo\": {},\n  \"atualizacao_automatica\": {},\n  \"alerta_celular_ligado\": {},\n  \"alerta_topico\": \"{}\",\n  \"alerta_temp_c\": {},\n  \"alerta_vram_percent\": {},\n  \"alerta_disco_percent\": {},\n  \"modo_jogo_layout\": \"{}\",\n  \"silenciar_aviso_temp_disco_e\": {},\n  \"protecao_noturna\": {},\n  \"noturno_inicio_hora\": {},\n  \"noturno_fim_hora\": {},\n  \"noturno_intensidade_percent\": {},\n  \"escurecer_parado\": {},\n  \"escurecer_parado_minutos\": {},\n  \"escurecer_parado_intensidade_percent\": {},\n  \"pixel_shift\": {},\n  \"descanso\": {},\n  \"descanso_minutos\": {},\n  \"descanso_padrao_5min\": {},\n  \"atalho_espera\": \"{}\",\n  \"animacoes_fluidas\": {},\n  \"restante_pc_w\": {},\n  \"eficiencia_fonte_percent\": {},\n  \"incluir_monitores\": {},\n  \"monitores_w\": {},\n  \"espera_pagina_segundos\": {},\n  \"espera_pagina_agenda\": {},\n  \"espera_pagina_canal\": {},\n  \"espera_pagina_musica\": {},\n  \"disco_aviso_dias\": {},\n  \"cor_destaque\": \"{}\",\n  \"espera_foto_escurecer_percent\": {}\n}}\n",
         c.tamanho_letras_percent,
         json_escape(&c.tema),
         c.tarifa_kwh,
@@ -1082,7 +1097,21 @@ pub fn format_config(c: &Config) -> String {
         c.espera_pagina_canal,
         c.espera_pagina_musica,
         c.disco_aviso_dias,
+        json_escape(&c.cor_destaque),
+        c.espera_foto_escurecer_percent,
     )
+}
+
+/// Temas prontos (2.0.0 item 10). Os tres primeiros sao os de
+/// sempre; roxo/verde/ambar sao presets novos com o mesmo
+/// contraste de texto dos temas escuros.
+pub const TEMAS: [&str; 6] = ["escuro", "claro", "daltonico", "roxo", "verde", "ambar"];
+
+/// Cor de destaque valida: "#rrggbb" (ou "" = padrao do tema).
+pub fn cor_hex_valida(cor: &str) -> bool {
+    cor.len() == 7
+        && cor.starts_with('#')
+        && cor[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,6 +1587,8 @@ mod tests {
         let c = Config {
             tamanho_letras_percent: 135,
             tema: "daltonico".into(),
+            cor_destaque: "#a855f7".into(),
+            espera_foto_escurecer_percent: 40,
             tarifa_kwh: 1.2298,
             avisos: true,
             som_aviso: false,
@@ -1605,9 +1636,13 @@ mod tests {
         assert_eq!(d, Config::default());
         assert!(!d.celular_ligado && d.tarifa_kwh == 1.2298);
         // Valores fora da faixa sao limitados, nao quebram.
-        let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"roxo\", \"celular_porta\": 80, \"modo_jogo_layout\": \"banana\"}");
+        let e = parse_config("{\"tamanho_letras_percent\": 999, \"tema\": \"banana\", \"celular_porta\": 80, \"modo_jogo_layout\": \"banana\"}");
         assert_eq!(e.tamanho_letras_percent, 150);
         assert_eq!(e.tema, "escuro");
+        // 2.0.0: presets novos valem; cor invalida cai no padrao.
+        assert_eq!(parse_config("{\"tema\": \"roxo\"}").tema, "roxo");
+        assert_eq!(parse_config("{\"cor_destaque\": \"vermelho\"}").cor_destaque, "");
+        assert_eq!(parse_config("{\"cor_destaque\": \"#22c55e\"}").cor_destaque, "#22c55e");
         assert_eq!(e.celular_porta, 8080);
         assert_eq!(e.modo_jogo_layout, "3cartoes");
         assert!(!e.silenciar_aviso_temp_disco_e);

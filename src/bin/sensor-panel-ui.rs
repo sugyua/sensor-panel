@@ -36,6 +36,11 @@
 //! views do canal com cache/idade, musica do player), perfis
 //! por jogo (layout + limites) e saude dos discos com
 //! tendencia dos registros diarios proprios.
+//! 2.0.0: personalizacao de verdade (temas novos + cor de
+//! destaque, foto de fundo na espera enviada do celular ou
+//! escolhida no PC, backup completo exportar/importar sem
+//! segredos) e central do celular em secoes com atalho na
+//! tela inicial. Roteiro ate a 2.0.0: 10/10.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -46,9 +51,11 @@ use sensor_core::energia::EnergyLog;
 use sensor_core::clima::{self, ClimaCache};
 use sensor_core::discos;
 use sensor_core::perfis::{self, PerfilJogo};
+use sensor_core::personalizacao;
 use sensor_core::widgets::{self, CanalCache};
 use sensor_core::phone::{
     lan_ip, AcaoCelular, AcaoProvider, ExportProvider, PhoneServer, SnapshotProvider,
+    UploadProvider,
 };
 use sensor_core::{
     format_config, json_escape, parse_config, snapshot_to_json, Config, EstadoEspera, Records,
@@ -62,6 +69,10 @@ use tauri::{Emitter, Manager, WindowEvent};
 enum Pedido {
     Snapshot(std::sync::mpsc::Sender<String>),
     PingHost(String),
+    /// 2.0.0: backup importado gravou arquivos novos no disco;
+    /// o coletor rele recordes/consumo/sessao/historico/discos
+    /// para nao sobrescrever o restaurado com a memoria velha.
+    RecarregarDados,
 }
 
 /// Estado da atualizacao (item 1): checagem em segundo plano,
@@ -307,7 +318,7 @@ fn controle_estado_json(
         None => "null".into(),
     };
     format!(
-        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{},\"alerta_ligado\":{},\"alerta_temp_c\":{},\"alerta_vram_percent\":{},\"alerta_disco_percent\":{},\"alerta_status\":{},\"espera_pagina_segundos\":{},\"espera_pagina_agenda\":{},\"espera_pagina_canal\":{},\"espera_pagina_musica\":{},\"disco_aviso_dias\":{}}}",
+        "{{\"modo_jogo\":{},\"layout\":\"{}\",\"tema\":\"{}\",\"versao\":\"{}\",\"verificando_atualizacao\":{},\"atualizacao_disponivel\":{},\"espera_forcada\":{},\"aviso_espera\":{},\"descanso_minutos\":{},\"animacoes_fluidas\":{},\"alerta_ligado\":{},\"alerta_temp_c\":{},\"alerta_vram_percent\":{},\"alerta_disco_percent\":{},\"alerta_status\":{},\"espera_pagina_segundos\":{},\"espera_pagina_agenda\":{},\"espera_pagina_canal\":{},\"espera_pagina_musica\":{},\"disco_aviso_dias\":{},\"cor_destaque\":\"{}\",\"espera_foto_escurecer_percent\":{},\"tem_foto_espera\":{}}}",
         config.modo_jogo,
         json_escape(&config.modo_jogo_layout),
         json_escape(&config.tema),
@@ -328,7 +339,102 @@ fn controle_estado_json(
         config.espera_pagina_canal,
         config.espera_pagina_musica,
         config.disco_aviso_dias,
+        json_escape(&config.cor_destaque),
+        config.espera_foto_escurecer_percent,
+        personalizacao::tem_foto(&exe_dir()),
     )
+}
+
+/// Foto da espera para a pagina pareada (2.0.0): data URL ou
+/// null honesto. A foto fica so neste PC (espera-foto.img).
+fn foto_estado_json() -> String {
+    match personalizacao::foto_data_url(&exe_dir()) {
+        Some(url) => format!("{{\"foto\":\"{}\"}}", json_escape(&url)),
+        None => "{\"foto\":null}".into(),
+    }
+}
+
+/// Importa um backup (celular pareado ou Configuracoes): valida,
+/// guarda copia do estado atual antes, restaura preservando
+/// PIN/porta/servidor/topico e manda o coletor reler os dados.
+fn importar_backup_bytes(
+    bytes: &[u8],
+    config: &Arc<Mutex<Config>>,
+    perfis: &Arc<Mutex<Vec<PerfilJogo>>>,
+    pedidos: &std::sync::mpsc::Sender<Pedido>,
+) -> Result<String, String> {
+    let texto = std::str::from_utf8(bytes)
+        .map_err(|_| "Arquivo de backup ilegível.".to_string())?;
+    let backup = personalizacao::ler_backup(texto)?;
+    let atual = config.lock().unwrap().clone();
+    let nova = personalizacao::aplicar_backup(&exe_dir(), &backup, &atual, agora_unix())?;
+    let ping = nova.ping_host.clone();
+    *config.lock().unwrap() = nova;
+    *perfis.lock().unwrap() = std::fs::read_to_string(perfis_path())
+        .map(|t| perfis::parse_perfis(&t))
+        .unwrap_or_default();
+    let _ = pedidos.send(Pedido::RecarregarDados);
+    let _ = pedidos.send(Pedido::PingHost(ping));
+    Ok("Backup importado. O estado anterior ficou guardado em backup-antes-importar.".into())
+}
+
+/// Comandos locais da personalizacao (2.0.0) para as
+/// Configuracoes da telinha: foto da espera e backup completo.
+#[tauri::command]
+fn get_foto_espera() -> String {
+    foto_estado_json()
+}
+
+#[tauri::command]
+fn salvar_foto_espera(data_url: String) -> String {
+    // A tela ja corta/redimensiona para 1280x400 JPEG no canvas;
+    // aqui so decodifica e valida de novo (tipo/tamanho/dimensao).
+    let Some((_, base64)) = data_url.split_once(',') else {
+        return "Foto ilegível.".into();
+    };
+    let Some(bytes) = personalizacao::base64_decode(base64.trim()) else {
+        return "Foto ilegível.".into();
+    };
+    match personalizacao::salvar_foto(&exe_dir(), &bytes) {
+        Ok(()) => "Foto de fundo salva. Ela aparece na tela de espera.".into(),
+        Err(e) => e,
+    }
+}
+
+#[tauri::command]
+fn remover_foto_espera() -> String {
+    personalizacao::remover_foto(&exe_dir());
+    "Foto de fundo removida.".into()
+}
+
+#[tauri::command]
+fn exportar_backup(state: tauri::State<'_, AppState>) -> String {
+    let pasta = exe_dir().join("exportacoes");
+    if std::fs::create_dir_all(&pasta).is_err() {
+        return "Não deu para criar a pasta exportacoes/.".into();
+    }
+    let caminho = pasta.join("sensor-panel-backup.json");
+    let texto = personalizacao::montar_backup(
+        &exe_dir(),
+        &state.config.lock().unwrap(),
+        agora_unix(),
+    );
+    match std::fs::write(&caminho, texto) {
+        Ok(()) => format!(
+            "Backup exportado para {} (sem PIN, sessões nem tópico de alerta).",
+            caminho.display()
+        ),
+        Err(e) => format!("Não exportou: {e}"),
+    }
+}
+
+#[tauri::command]
+fn importar_backup(state: tauri::State<'_, AppState>, text: String) -> String {
+    let pedidos = state.pedidos.lock().unwrap().clone();
+    match importar_backup_bytes(text.as_bytes(), &state.config, &state.perfis, &pedidos) {
+        Ok(recado) => recado,
+        Err(e) => e,
+    }
 }
 
 /// Resumo para o celular: ultima-sessao.json + historico-jogos.json
@@ -640,6 +746,40 @@ fn sync_phone(state: &AppState) {
         )
     });
     let exportar: ExportProvider = Arc::new(exportar_sessoes);
+    // 2.0.0: foto da espera e backup pela pagina pareada.
+    let foto: SnapshotProvider = Arc::new(foto_estado_json);
+    let config_foto = state.config.clone();
+    let update_foto = state.update.clone();
+    let espera_foto = state.espera.clone();
+    let alerta_foto = state.alerta_status.clone();
+    let foto_upload: UploadProvider = Arc::new(move |bytes: &[u8]| {
+        personalizacao::salvar_foto(&exe_dir(), bytes)?;
+        Ok(controle_estado_json(
+            &config_foto.lock().unwrap(),
+            &update_foto.lock().unwrap(),
+            &espera_foto.lock().unwrap(),
+            alerta_foto.lock().unwrap().as_deref(),
+        ))
+    });
+    let config_backup = state.config.clone();
+    let backup: SnapshotProvider = Arc::new(move || {
+        personalizacao::montar_backup(&exe_dir(), &config_backup.lock().unwrap(), agora_unix())
+    });
+    let config_importar = state.config.clone();
+    let perfis_importar = state.perfis.clone();
+    let pedidos_importar = state.pedidos.lock().unwrap().clone();
+    let update_importar = state.update.clone();
+    let espera_importar = state.espera.clone();
+    let alerta_importar = state.alerta_status.clone();
+    let backup_upload: UploadProvider = Arc::new(move |bytes: &[u8]| {
+        importar_backup_bytes(bytes, &config_importar, &perfis_importar, &pedidos_importar)?;
+        Ok(controle_estado_json(
+            &config_importar.lock().unwrap(),
+            &update_importar.lock().unwrap(),
+            &espera_importar.lock().unwrap(),
+            alerta_importar.lock().unwrap().as_deref(),
+        ))
+    });
     let config_acao = state.config.clone();
     let update_acao = state.update.clone();
     let espera_acao = state.espera.clone();
@@ -727,6 +867,11 @@ fn sync_phone(state: &AppState) {
                     AcaoCelular::PaginaCanal(ligar) => c.espera_pagina_canal = ligar,
                     AcaoCelular::PaginaMusica(ligar) => c.espera_pagina_musica = ligar,
                     AcaoCelular::DiscoAvisoDias(d) => c.disco_aviso_dias = d,
+                    AcaoCelular::CorDestaque(cor) => c.cor_destaque = cor,
+                    AcaoCelular::FotoEscurecer(v) => c.espera_foto_escurecer_percent = v,
+                    AcaoCelular::FotoRemover => {
+                        personalizacao::remover_foto(&exe_dir());
+                    }
                     _ => {}
                 }
                 save_config_file(&c);
@@ -751,6 +896,10 @@ fn sync_phone(state: &AppState) {
         discos,
         perfis,
         exportar,
+        foto,
+        foto_upload,
+        backup,
+        backup_upload,
         acao,
         Some(exe_dir().join("celular-sessoes.json")),
     ) {
@@ -1495,6 +1644,33 @@ fn main() {
             loop {
                 match rx.recv_timeout(std::time::Duration::from_secs(1)) {
                     Ok(Pedido::PingHost(host)) => collector.set_ping_host(&host),
+                    Ok(Pedido::RecarregarDados) => {
+                        // 2.0.0: backup importado; rele do disco
+                        // para a memoria nao apagar o restaurado.
+                        records = std::fs::read_to_string(&records_path)
+                            .map(|t| Records::parse(&t))
+                            .unwrap_or_default();
+                        energia = std::fs::read_to_string(&consumo_path)
+                            .map(|t| EnergyLog::parse(&t))
+                            .unwrap_or_default();
+                        collector.set_ultima_sessao(
+                            std::fs::read_to_string(&sessao_path)
+                                .ok()
+                                .and_then(|t| sensor_core::sessao::ResumoSessao::parse(&t)),
+                        );
+                        collector.set_historico(
+                            std::fs::read_to_string(&historico_path)
+                                .map(|t| sensor_core::sessao::HistoricoJogos::parse(&t))
+                                .unwrap_or_default(),
+                        );
+                        sessao_guardada_unix = collector
+                            .ultima_sessao()
+                            .map(|r| r.fim_unix)
+                            .unwrap_or(0);
+                        discos_registros = std::fs::read_to_string(&discos_registros_path)
+                            .map(|texto| discos::parse_registros(&texto))
+                            .unwrap_or_default();
+                    }
                     Ok(Pedido::Snapshot(resposta)) => {
                         {
                             let c = config_coletor.lock().unwrap();
@@ -1670,6 +1846,11 @@ fn main() {
             perfil_salvar_lista,
             perfil_excluir,
             get_discos,
+            get_foto_espera,
+            salvar_foto_espera,
+            remover_foto_espera,
+            exportar_backup,
+            importar_backup,
             update_status,
             update_check,
             update_apply,
@@ -1823,6 +2004,11 @@ mod tests {
         assert!(j.contains("\"espera_pagina_agenda\":false"), "{j}");
         assert!(j.contains("\"espera_pagina_canal\":true"), "{j}");
         assert!(j.contains("\"disco_aviso_dias\":30"), "{j}");
+        // 2.0.0: cor de destaque/escurecimento da foto vao ao
+        // celular; segredos continuam fora (acima).
+        assert!(j.contains("\"cor_destaque\":\"\""), "{j}");
+        assert!(j.contains("\"espera_foto_escurecer_percent\":55"), "{j}");
+        assert!(j.contains("\"tem_foto_espera\":"), "{j}");
     }
 
     #[test]

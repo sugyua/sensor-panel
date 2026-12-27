@@ -27,6 +27,23 @@
   html[data-tema="daltonico"] body {
     --ok: #38bdf8; --warn: #facc15; --crit: #fb7185;
   }
+  /* 2.0.0 item 10: temas prontos novos (contraste de texto
+     conferido: texto claro sobre fundo escuro em todos) e cor
+     de destaque editavel (--destaque; padrao = azul de sempre,
+     entao o visual atual nao muda sem ele escolher). */
+  body { --destaque: #2563eb; --destaque-texto: #fff; }
+  html[data-tema="roxo"] body {
+    --bg: #140f22; --card1: #1e1633; --card2: #181126; --border: #342a52;
+    --text: #f1eafd; --muted: #b3a6d6; --bar-bg: #2a2044; --note-b: #ddd2f5;
+  }
+  html[data-tema="verde"] body {
+    --bg: #0a1710; --card1: #12241a; --card2: #0e1d15; --border: #21402e;
+    --text: #e6f5ec; --muted: #93b8a2; --bar-bg: #1a3325; --note-b: #cfe8d8;
+  }
+  html[data-tema="ambar"] body {
+    --bg: #1a1206; --card1: #2a1d0c; --card2: #211608; --border: #4a3418;
+    --text: #fdf3e0; --muted: #c9ab7d; --bar-bg: #3a2812; --note-b: #f3e2c2;
+  }
   main {
     flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
     gap: .45rem; padding: .45rem .45rem 0; min-height: 0;
@@ -46,6 +63,18 @@
   html[data-tema="daltonico"] .cpu  { --accent: #fb923c; }
   html[data-tema="daltonico"] .mem  { --accent: #facc15; }
   html[data-tema="daltonico"] .perf { --accent: #c084fc; }
+  html[data-tema="roxo"] .gpu  { --accent: #a78bfa; }
+  html[data-tema="roxo"] .cpu  { --accent: #38bdf8; }
+  html[data-tema="roxo"] .mem  { --accent: #fbbf24; }
+  html[data-tema="roxo"] .perf { --accent: #f472b6; }
+  html[data-tema="verde"] .gpu  { --accent: #4ade80; }
+  html[data-tema="verde"] .cpu  { --accent: #2dd4bf; }
+  html[data-tema="verde"] .mem  { --accent: #facc15; }
+  html[data-tema="verde"] .perf { --accent: #fb923c; }
+  html[data-tema="ambar"] .gpu  { --accent: #fbbf24; }
+  html[data-tema="ambar"] .cpu  { --accent: #fb923c; }
+  html[data-tema="ambar"] .mem  { --accent: #fde68a; }
+  html[data-tema="ambar"] .perf { --accent: #f87171; }
   /* Aviso de critico: cartao pisca (avisos ligados na config). */
   @keyframes pisca { 0%,100% { box-shadow: inset 0 0 0 2px transparent; }
                       50% { box-shadow: inset 0 0 0 3px var(--crit); } }
@@ -181,7 +210,7 @@
     padding: .55rem 1.4rem; border-radius: .4rem; border: 1px solid var(--border);
     background: var(--bar-bg); color: var(--text); font-size: .95rem; font-weight: 700; cursor: pointer;
   }
-  #config .botoes button.primario { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #config .botoes button.primario { background: var(--destaque); color: var(--destaque-texto); border-color: var(--destaque); }
   #qr-area { display: none; align-items: center; gap: 1rem; grid-column: 1 / -1;
              padding: .5rem 0; }
   #qr-area svg { width: 150px; height: 150px; background: #fff; border-radius: .4rem; }
@@ -260,6 +289,15 @@
   html[data-tema="daltonico"] #modo-jogo .mj-fps { --accent: #c084fc; }
   html[data-tema="daltonico"] #modo-jogo .mj-gpu { --accent: #38bdf8; }
   html[data-tema="daltonico"] #modo-jogo .mj-cpu { --accent: #fb923c; }
+  html[data-tema="roxo"] #modo-jogo .mj-fps { --accent: #a78bfa; }
+  html[data-tema="roxo"] #modo-jogo .mj-gpu { --accent: #a78bfa; }
+  html[data-tema="roxo"] #modo-jogo .mj-cpu { --accent: #38bdf8; }
+  html[data-tema="verde"] #modo-jogo .mj-fps { --accent: #4ade80; }
+  html[data-tema="verde"] #modo-jogo .mj-gpu { --accent: #4ade80; }
+  html[data-tema="verde"] #modo-jogo .mj-cpu { --accent: #2dd4bf; }
+  html[data-tema="ambar"] #modo-jogo .mj-fps { --accent: #fbbf24; }
+  html[data-tema="ambar"] #modo-jogo .mj-gpu { --accent: #fbbf24; }
+  html[data-tema="ambar"] #modo-jogo .mj-cpu { --accent: #fb923c; }
   .mj-num { font-size: 5.3rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .mj-num small { font-size: 1.55rem; font-weight: 700; color: var(--muted); letter-spacing: .1em; }
   .mj-sub { font-size: 1.3rem; font-weight: 600; margin-top: .5rem; font-variant-numeric: tabular-nums;
@@ -351,7 +389,7 @@
     background: var(--bar-bg); color: var(--text); font-size: .92rem; font-weight: 700; cursor: pointer;
   }
   #config .linha-acao button:disabled { opacity: .45; cursor: default; }
-  #config .linha-acao button.primario { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #config .linha-acao button.primario { background: var(--destaque); color: var(--destaque-texto); border-color: var(--destaque); }
   #alerta-qr-area { display: none; align-items: center; gap: 1rem; grid-column: 1 / -1; padding: .5rem 0; }
   /* 1.8.0 item 4: grafico da conta de luz (7 dias) nas
      Configuracoes. Dia sem registro = barra vazia com --. */
@@ -390,6 +428,9 @@
      fps-gpu = 2 cartoes; completo = FPS/GPU/CPU/Memoria. */
   #modo-jogo .mj-memoria { --accent: #fbbf24; display: none; }
   html[data-tema="daltonico"] #modo-jogo .mj-memoria { --accent: #facc15; }
+  html[data-tema="roxo"] #modo-jogo .mj-memoria { --accent: #fbbf24; }
+  html[data-tema="verde"] #modo-jogo .mj-memoria { --accent: #facc15; }
+  html[data-tema="ambar"] #modo-jogo .mj-memoria { --accent: #fde68a; }
   /* 1.3.0 item 7: linha secundaria clocks/ventoinhas no modo jogo. */
   .mj-secundaria { font-size: 1.02rem; color: var(--muted); font-weight: 600;
                    margin-top: .3rem; white-space: nowrap; overflow: hidden;
@@ -466,7 +507,31 @@
     align-items: center; justify-content: center; text-align: center;
   }
   #descanso.aberto { display: flex; }
-  #descanso-conteudo { padding: .5rem 1rem; max-width: 98vw; }
+  /* 2.0.0 item 10: foto de fundo da espera (enviada do celular
+     ou escolhida aqui) com veu escuro atras do relogio. Sem
+     foto, nada muda. Com foto, texto ganha sombra e os tons
+     apagados clareiam para continuar legiveis. */
+  #descanso-foto { position: absolute; inset: 0; width: 100%;
+    height: 100%; object-fit: cover; display: none; }
+  #descanso-veu { position: absolute; inset: 0; background: #000;
+    opacity: .55; display: none; }
+  #descanso.com-foto #descanso-foto,
+  #descanso.com-foto #descanso-veu { display: block; }
+  #descanso-conteudo { padding: .5rem 1rem; max-width: 98vw;
+    position: relative; z-index: 1; }
+  #descanso.com-foto { color: #f5f8ff; }
+  #descanso.com-foto #descanso-conteudo {
+    text-shadow: 0 2px 18px rgba(0,0,0,.9), 0 1px 4px rgba(0,0,0,.9); }
+  #descanso.com-foto #descanso-data,
+  #descanso.com-foto #descanso-clima small,
+  #descanso.com-foto #descanso-clima-extra,
+  #descanso.com-foto #descanso-consumo small,
+  #descanso.com-foto #descanso-widget-titulo,
+  #descanso.com-foto #descanso-widget-corpo small,
+  #descanso.com-foto #descanso-paginas { color: #dbe4f0; }
+  body.com-destaque #descanso-segundos { color: var(--destaque); }
+  #foto-preview { display: none; width: 100%; max-height: 7rem;
+    object-fit: cover; border-radius: .35rem; margin: .3rem 0; }
   /* 1.6.2: relogio dominante na telinha 1280x400, com segundos.
      clamp por vh/vw: na vertical/estreita quem manda e a largura,
      sem estourar. Numeros tabulares: a largura nao pula. */
@@ -667,6 +732,8 @@
   </div>
 </div>
 <div id="descanso" title="Tela de descanso: mexa no mouse/teclado/controle ou abra um jogo para sair">
+  <img id="descanso-foto" alt="">
+  <div id="descanso-veu"></div>
   <div id="descanso-conteudo">
     <div id="descanso-relogio"><span id="descanso-hora">--:--</span><span id="descanso-segundos">:--</span></div>
     <div id="descanso-data">--</div>
@@ -682,7 +749,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 1.9.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 2.0.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -701,7 +768,8 @@
     <label>Tema
       <select id="cfg-tema">
         <option value="escuro">Escuro</option><option value="claro">Claro</option>
-        <option value="daltonico">Daltônico</option>
+        <option value="daltonico">Daltônico</option><option value="roxo">Roxo</option>
+        <option value="verde">Verde</option><option value="ambar">Âmbar</option>
       </select></label>
     <label>Tarifa de energia (R$/kWh)
       <input type="number" id="cfg-tarifa" step="0.0001" min="0.01" max="99"></label>
@@ -818,9 +886,51 @@
       celular entram na hora, sem esperar o timer; com jogo
       aberto o comando é recusado com aviso. Sem internet, o
       clima some e o resto continua. Tudo aqui é desligável.</p>
+    <div class="secao">Personalização</div>
+    <label>Cor de destaque (botões e segundos do relógio)
+      <input type="color" id="cfg-cor-destaque" value="#2563eb"></label>
+    <div class="linha-acao">
+      <button id="btn-cor-padrao">Voltar à cor padrão do tema</button>
+      <span id="cor-status"></span>
+    </div>
+    <p class="dica">A cor vale ao salvar e o texto do botão troca
+      sozinho entre branco e preto para continuar legível. Também
+      dá para trocar tema e cor pelo celular pareado.</p>
+    <label>Foto de fundo da tela de espera
+      <input type="file" id="cfg-foto-arquivo" accept="image/*"></label>
+    <img id="foto-preview" alt="Foto de fundo atual da espera">
+    <label>Escurecer atrás do relógio
+      <select id="cfg-foto-escurecer">
+        <option value="0">0% (foto pura)</option>
+        <option value="25">25%</option>
+        <option value="40">40%</option>
+        <option value="55">55% (padrão)</option>
+        <option value="70">70%</option>
+        <option value="85">85% (quase preto)</option>
+      </select></label>
+    <div class="linha-acao">
+      <button id="btn-foto-remover">Remover foto</button>
+      <span id="foto-status"></span>
+    </div>
+    <p class="dica">Escolha uma foto aqui ou envie da galeria pelo
+      celular pareado (seção Personalizar). Ela é cortada para a
+      telinha (1280x400) e fica só neste PC, em espera-foto.img —
+      não vai para a internet. O escurecimento vale ao salvar.</p>
+    <div class="linha-acao">
+      <button id="btn-backup-exportar">Exportar backup completo</button>
+      <span id="backup-status"></span>
+    </div>
+    <label>Importar backup (restaurar)
+      <input type="file" id="cfg-backup-arquivo" accept=".json,application/json"></label>
+    <p class="dica">Um arquivo só com configurações, recordes,
+      histórico, consumo, perfis e a foto da espera — sem PIN,
+      sem sessões do celular e sem o tópico de alerta. Importar
+      pede confirmação, guarda cópia do estado atual antes
+      (backup-antes-importar) e mantém o pareamento do celular.
+      Pelo celular pareado também dá para baixar e importar.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 1.9.1.</span>
+      <span id="update-status">Versão atual 2.0.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1947,9 +2057,36 @@ let cfg = {tamanho_letras_percent: 120, tema: "escuro", tarifa_kwh: 1.2298,
            eficiencia_fonte_percent: 87, incluir_monitores: false,
            monitores_w: 75, espera_pagina_segundos: 15,
            espera_pagina_agenda: false, espera_pagina_canal: true,
-           espera_pagina_musica: true, disco_aviso_dias: 30};
+           espera_pagina_musica: true, disco_aviso_dias: 30,
+           cor_destaque: "", espera_foto_escurecer_percent: 55};
+// 2.0.0 item 10: cor de destaque com texto legivel (branco ou
+// preto pela luminancia) e veu da foto da espera.
+let _corDestaqueAtual = "";
+function textoSobreCor(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#fff";
+  const v = parseInt(m[1], 16);
+  const lum = (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) +
+    0.114 * (v & 255)) / 255;
+  return lum > 0.62 ? "#11151f" : "#fff";
+}
+function aplicarDestaque(cor) {
+  const valida = /^#[0-9a-f]{6}$/i.test(cor || "");
+  document.body.classList.toggle("com-destaque", valida);
+  if (valida) {
+    document.body.style.setProperty("--destaque", cor);
+    document.body.style.setProperty("--destaque-texto", textoSobreCor(cor));
+  } else {
+    document.body.style.setProperty("--destaque", "");
+    document.body.style.setProperty("--destaque-texto", "");
+  }
+}
 function aplicarCfg() {
   document.documentElement.dataset.tema = cfg.tema;
+  _corDestaqueAtual = cfg.cor_destaque || "";
+  aplicarDestaque(_corDestaqueAtual);
+  $("descanso-veu").style.opacity =
+    String(Math.min(85, Math.max(0, cfg.espera_foto_escurecer_percent ?? 55)) / 100);
   document.body.dataset.mjLayout = layoutEfetivo(cfg, _perfis, _jogoLayoutAtual);
   for (const k in sparkCache) { sparkCache[k].cor = null; sparkCache[k].ys = null; }
   document.documentElement.style.setProperty("--fs", cfg.tamanho_letras_percent / 120);
@@ -2016,6 +2153,8 @@ function preencherCfg() {
   $("cfg-pagina-canal").checked = cfg.espera_pagina_canal !== false;
   $("cfg-pagina-musica").checked = cfg.espera_pagina_musica !== false;
   $("cfg-disco-aviso-dias").value = cfg.disco_aviso_dias;
+  $("cfg-cor-destaque").value = cfg.cor_destaque || "#2563eb";
+  $("cfg-foto-escurecer").value = String(cfg.espera_foto_escurecer_percent ?? 55);
   $("cfg-iniciar").checked = !!cfg.iniciar_com_windows;
   $("cfg-atalho").checked = !!cfg.atalho_oficial;
 }
@@ -2048,6 +2187,7 @@ async function abrirCfg() {
   atualizarStatusUpdate();
   carregarPerfis();
   carregarDiscos();
+  carregarFotoEspera();
 }
 function fecharCfg() { $("config").classList.remove("aberto"); }
 async function salvarCfg() {
@@ -2088,6 +2228,8 @@ async function salvarCfg() {
     espera_pagina_canal: $("cfg-pagina-canal").checked,
     espera_pagina_musica: $("cfg-pagina-musica").checked,
     disco_aviso_dias: Math.min(365, Math.max(1, parseInt($("cfg-disco-aviso-dias").value, 10) || 30)),
+    cor_destaque: _corDestaqueAtual,
+    espera_foto_escurecer_percent: parseInt($("cfg-foto-escurecer").value, 10) || 55,
   });
   try {
     await invoke("save_config", {text: JSON.stringify(cfg)});
@@ -2142,6 +2284,100 @@ for (const [id, formato] of [["btn-exportar-json", "json"], ["btn-exportar-csv",
     }
   });
 }
+// ---- 2.0.0 item 10: foto da espera, cor e backup ----
+let _fotoEsperaUrl = undefined;
+function aplicarFotoEspera(url) {
+  if (url === _fotoEsperaUrl) return;
+  _fotoEsperaUrl = url;
+  const img = $("descanso-foto");
+  const preview = $("foto-preview");
+  if (url) {
+    img.src = url;
+    preview.src = url;
+    preview.style.display = "block";
+    $("descanso").classList.add("com-foto");
+  } else {
+    img.removeAttribute("src");
+    preview.removeAttribute("src");
+    preview.style.display = "none";
+    $("descanso").classList.remove("com-foto");
+  }
+}
+async function carregarFotoEspera() {
+  try {
+    const dados = JSON.parse(await invoke("get_foto_espera"));
+    aplicarFotoEspera(dados.foto || null);
+  } catch (e) {}
+}
+carregarFotoEspera();
+$("cfg-cor-destaque").addEventListener("input", (e) => {
+  _corDestaqueAtual = e.target.value;
+  aplicarDestaque(_corDestaqueAtual);
+  $("cor-status").textContent = "Vale ao salvar.";
+});
+$("btn-cor-padrao").addEventListener("click", () => {
+  _corDestaqueAtual = "";
+  $("cfg-cor-destaque").value = "#2563eb";
+  aplicarDestaque("");
+  $("cor-status").textContent = "Cor padrão ao salvar.";
+});
+$("cfg-foto-arquivo").addEventListener("change", async (e) => {
+  const arquivo = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!arquivo) return;
+  $("foto-status").textContent = "Preparando a foto…";
+  try {
+    // Mesmo corte do celular: cover 1280x400, JPEG.
+    const bmp = await createImageBitmap(arquivo);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1280; canvas.height = 400;
+    const ctx = canvas.getContext("2d");
+    const escala = Math.max(1280 / bmp.width, 400 / bmp.height);
+    const w = bmp.width * escala, h = bmp.height * escala;
+    ctx.drawImage(bmp, (1280 - w) / 2, (400 - h) / 2, w, h);
+    $("foto-status").textContent = await invoke("salvar_foto_espera",
+      {dataUrl: canvas.toDataURL("image/jpeg", 0.85)});
+    await carregarFotoEspera();
+  } catch (erro) {
+    $("foto-status").textContent = "Não deu: " + erro;
+  }
+});
+$("btn-foto-remover").addEventListener("click", async () => {
+  try {
+    $("foto-status").textContent = await invoke("remover_foto_espera");
+    await carregarFotoEspera();
+  } catch (e) { $("foto-status").textContent = "Erro: " + e; }
+});
+$("btn-backup-exportar").addEventListener("click", async () => {
+  $("backup-status").textContent = "Exportando…";
+  try {
+    $("backup-status").textContent = await invoke("exportar_backup");
+  } catch (e) { $("backup-status").textContent = "Erro: " + e; }
+});
+$("cfg-backup-arquivo").addEventListener("change", async (e) => {
+  const arquivo = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!arquivo) return;
+  if (!confirm("Importar este backup? Configurações, recordes, " +
+      "histórico, consumo, perfis e foto serão restaurados. " +
+      "O estado atual fica guardado antes e o celular continua pareado.")) {
+    $("backup-status").textContent = "Importação cancelada.";
+    return;
+  }
+  $("backup-status").textContent = "Importando…";
+  try {
+    $("backup-status").textContent = await invoke("importar_backup",
+      {text: await arquivo.text()});
+    await carregarCfg();
+    preencherCfg();
+    aplicarCfg();
+    await carregarFotoEspera();
+    carregarPerfis();
+    carregarDiscos();
+  } catch (erro) {
+    $("backup-status").textContent = "Não importou: " + erro;
+  }
+});
 $("btn-alerta-teste").addEventListener("click", async () => {
   $("alerta-teste-status").textContent = "Enviando…";
   try {
@@ -2665,6 +2901,7 @@ function avaliarProtecaoEDescanso(s) {
       _paginaEsperaDesde = Date.now();
       _paginaEsperaAtual = "relogio";
       $("descanso-conteudo").classList.remove("pagina-widget");
+      carregarFotoEspera();
     }
   }
   if (!mostrar) return;
@@ -2882,7 +3119,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 1.9.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 2.0.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
@@ -2928,13 +3165,18 @@ const CFG_RELER_CHAVES = ["tema", "modo_jogo", "modo_jogo_layout",
   "escurecer_parado_minutos", "escurecer_parado_intensidade_percent",
   "pixel_shift", "descanso", "descanso_minutos", "animacoes_fluidas",
   "atalho_espera", "espera_pagina_segundos", "espera_pagina_agenda",
-  "espera_pagina_canal", "espera_pagina_musica", "disco_aviso_dias"];
+  "espera_pagina_canal", "espera_pagina_musica", "disco_aviso_dias",
+  "cor_destaque", "espera_foto_escurecer_percent"];
+let _relerCiclos = 0;
 setInterval(async () => {
   if ($("config").classList.contains("aberto")) return;
   try {
     const novo = JSON.parse(await invoke("get_config"));
     const mudou = CFG_RELER_CHAVES.some(k => novo[k] !== cfg[k]);
     if (mudou) { cfg = Object.assign(cfg, novo); aplicarCfg(); }
+    // Foto enviada pelo celular aparece em ate 30 s (e na hora
+    // ao entrar na espera, ver avaliarProtecaoEDescanso).
+    if (++_relerCiclos % 6 === 0) carregarFotoEspera();
   } catch (e) {}
 }, 5000);
 

@@ -16,6 +16,34 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 2.0.0 — personalização e central do celular (roteiro 10/10)
+
+O roteiro até a 2.0.0 está completo: os 10 itens entregues.
+
+- **Temas e cor de destaque**: temas prontos novos (Roxo, Verde
+  e Âmbar, além de Escuro, Claro e Daltônico) e cor de destaque
+  editável nas Configurações e no celular — o texto do botão
+  troca sozinho entre branco e preto para continuar legível.
+  Sem escolher nada, o visual de sempre não muda.
+- **Foto de fundo na espera**: envie da galeria pelo celular
+  pareado ou escolha o arquivo nas Configurações. A foto é
+  cortada para a telinha (1280x400), fica só neste PC
+  (`espera-foto.img`) e ganha um véu escuro editável atrás do
+  relógio para a leitura não sofrer. Remover é 1 clique.
+- **Backup completo**: exportar configurações, recordes,
+  histórico, consumo, perfis e a foto num arquivo só — nas
+  Configurações (pasta `exportacoes`) ou por download no
+  celular. PIN, sessões do celular e tópico de alerta ficam
+  fora. Importar pede confirmação, guarda cópia do estado
+  atual antes (`backup-antes-importar-...`) e mantém o
+  pareamento do celular.
+- **Central do celular**: a página pareada virou uma central
+  em seções (Agora, Espera, Personalizar, Energia, Jogos,
+  Discos e Alertas), com tudo dos lotes anteriores acessível
+  e atalho na tela inicial com nome e ícone (Safari →
+  Compartilhar → Adicionar à Tela de Início). Recarregar não
+  pede o PIN de novo; sem sessão, tudo continua 401.
+
 ## Novidades da 1.9.1 — correção da página do canal
 
 - A página pública do canal entrega as views no formato direto

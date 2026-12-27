@@ -83,7 +83,7 @@ ok(phone.includes("btn-espera") && phone.includes("btn-acordar") &&
    phone.includes("apple-mobile-web-app-capable"),
    "pagina mobile: espera/acordar/minutos/animacoes + atalho iPhone");
 const controleJson = bin.slice(bin.indexOf("fn controle_estado_json"),
-  bin.indexOf("fn resumo_celular_json"));
+  bin.indexOf("fn foto_estado_json"));
 ok(!controleJson.includes("pin") && !phone.includes("qr-pin"),
    "PIN so na telinha (status local), nunca no estado do celular");
 

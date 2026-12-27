@@ -1,4 +1,4 @@
-Sensor Panel 1.9.1 — Rust
+Sensor Panel 2.0.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,24 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 2.0.0 — personalizacao e central do celular
+  Roteiro ate a 2.0.0 completo: 10 de 10 itens entregues.
+  - Temas novos (Roxo, Verde, Ambar) + cor de destaque
+    editavel nas Configuracoes e no celular, com texto do
+    botao sempre legivel. Sem escolher, o visual nao muda.
+  - Foto de fundo na espera: da galeria do celular pareado
+    ou arquivo local nas Configuracoes; cortada para
+    1280x400, so neste PC (espera-foto.img), com veu escuro
+    editavel atras do relogio. Remover em 1 clique.
+  - Backup completo num arquivo so (config, recordes,
+    historico, consumo, perfis e foto), sem PIN/sessoes/
+    topico de alerta. Importar pede confirmacao, guarda
+    copia do estado atual antes e mantem o pareamento.
+  - Central do celular em secoes (Agora, Espera,
+    Personalizar, Energia, Jogos, Discos, Alertas) com
+    atalho na tela inicial (nome e icone). Recarregar nao
+    pede PIN de novo; sem sessao, 401.
 
 NOVIDADES DA 1.9.1 — correção da página do canal
   - Parser das views ajustado ao formato real da página
