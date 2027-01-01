@@ -1,4 +1,4 @@
-Sensor Panel 2.0.1 — Rust
+Sensor Panel 2.1.0 — Rust
 =========================
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
@@ -26,6 +26,14 @@ O QUE MOSTRA
   verdade, ver novidades), consumo CPU+GPU em W e custo em
   R$/h (soma parcial, não é a tomada; tarifa editável), mini-gráficos
   de 5 minutos, rede, ping, discos com temperatura, recordes.
+
+NOVIDADES DA 2.1.0 — as 3 redes na pagina do canal
+  - Pagina do canal na espera com YouTube (views, inscritos,
+    videos), Instagram (seguidores, posts) e TikTok
+    (seguidores, curtidas, videos) lado a lado, das paginas
+    publicas sem login, cache de 6 h por rede com idade.
+  - Rede que bloquear a leitura publica sem login some da
+    pagina sem inventar numero (Instagram hoje pede login).
 
 NOVIDADES DA 2.0.1 — correcoes da QA completa
   - Cartao Desempenho: titulo e legenda nao cortam mais

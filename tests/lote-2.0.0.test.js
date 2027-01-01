@@ -98,8 +98,8 @@ ok(phone.includes("401"), "401 sem sessao mantido nas rotas novas");
 
 // Versao e workflows.
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(/^2\.0\.\d+$/.test(versao), "VERSION 2.0.x");
-ok(/Sensor Panel 2\.0\.\d+/.test(html), "rodape mostra 2.0.x");
+ok(/^2\.\d+\.\d+$/.test(versao), "VERSION 2.x");
+ok(/Sensor Panel 2\.\d+\.\d+/.test(html), "rodape mostra 2.x");
 ok(ci.includes("node tests/lote-2.0.0.test.js"), "CI roda a suite 2.0.0");
 ok(release.includes("node tests/lote-2.0.0.test.js"), "Release roda a suite 2.0.0");
 ok(!ci.includes("upload-artifact") && !release.includes("upload-artifact"),

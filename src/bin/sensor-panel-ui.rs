@@ -55,7 +55,7 @@ use sensor_core::clima::{self, ClimaCache};
 use sensor_core::discos;
 use sensor_core::perfis::{self, PerfilJogo};
 use sensor_core::personalizacao;
-use sensor_core::widgets::{self, CanalCache};
+use sensor_core::widgets::{self, CanalCache, RedeCache, RedesInfo};
 use sensor_core::phone::{
     lan_ip, AcaoCelular, AcaoProvider, ExportProvider, PhoneServer, SnapshotProvider,
     UploadProvider,
@@ -130,8 +130,9 @@ struct AppState {
     /// Ultimo recado dos alertas (1.8.0) para a pagina do celular
     /// mostrar (ex.: resultado do teste). Nunca leva o topico.
     alerta_status: Arc<Mutex<Option<String>>>,
-    /// Views do canal (1.9.0 item 7), cache 6 h persistido.
-    canal: Arc<Mutex<CanalCache>>,
+    /// Redes do canal (1.9.0 item 7; 2.1.0: YouTube, Instagram
+    /// e TikTok), cache 6 h por rede persistido em canal.json.
+    redes: RedesCaches,
     /// Perfis por jogo (1.9.0 item 8), perfis-jogos.json.
     perfis: Arc<Mutex<Vec<PerfilJogo>>>,
     /// Ultimo jogo detectado pelo coletor (criar perfil em 1
@@ -559,10 +560,44 @@ fn hoje_str() -> String {
     format!("{ano:04}-{mes:02}-{dia:02}")
 }
 
-/// Busca as views do canal se o cache pedir (6 h; falha espera
-/// 30 min). Thread de fundo: a pagina publica e pesada e a tela
-/// nunca espera por ela. Sucesso persiste em canal.json.
-fn buscar_canal_se_preciso(cache: &Arc<Mutex<CanalCache>>) {
+/// Os 3 caches das redes juntos (clonavel: so Arcs), para a
+/// thread de fundo e o comando da tela compartilharem.
+#[derive(Clone)]
+struct RedesCaches {
+    youtube: Arc<Mutex<CanalCache>>,
+    instagram: Arc<Mutex<RedeCache>>,
+    tiktok: Arc<Mutex<RedeCache>>,
+}
+
+impl RedesCaches {
+    /// Persiste as 3 redes juntas em canal.json (ultima leitura
+    /// de cada cache, mesmo a velha: a idade rotulada decide o
+    /// que a tela mostra, o arquivo so guarda a leitura).
+    fn persistir(&self) {
+        let redes = RedesInfo {
+            youtube: self.youtube.lock().unwrap().valor_salvo().cloned(),
+            instagram: self.instagram.lock().unwrap().valor_salvo().cloned(),
+            tiktok: self.tiktok.lock().unwrap().valor_salvo().cloned(),
+        };
+        let _ = std::fs::write(canal_path(), widgets::redes_salvo_json(&redes));
+    }
+    fn atuais(&self, agora: u64) -> RedesInfo {
+        RedesInfo {
+            youtube: self.youtube.lock().unwrap().atual(agora).cloned(),
+            instagram: self.instagram.lock().unwrap().atual(agora).cloned(),
+            tiktok: self.tiktok.lock().unwrap().atual(agora).cloned(),
+        }
+    }
+}
+
+/// Busca uma rede se o cache pedir (6 h; falha espera 30 min).
+/// Thread de fundo: a pagina publica e pesada e a tela nunca
+/// espera por ela. Sucesso persiste as 3 em canal.json.
+fn buscar_rede_se_preciso<T: Clone>(
+    cache: &Arc<Mutex<widgets::FonteCache<T>>>,
+    buscar: fn(u64) -> Result<T, String>,
+    redes: &RedesCaches,
+) {
     {
         let mut c = cache.lock().unwrap();
         if !c.precisa_buscar(agora_unix()) {
@@ -570,13 +605,20 @@ fn buscar_canal_se_preciso(cache: &Arc<Mutex<CanalCache>>) {
         }
         c.buscando = true;
     }
-    let resultado = widgets::buscar_canal(agora_unix());
-    let mut c = cache.lock().unwrap();
-    if c.registrar(resultado, agora_unix()) {
-        if let Some(salvo) = c.salvo_json() {
-            let _ = std::fs::write(canal_path(), salvo);
-        }
+    let resultado = buscar(agora_unix());
+    let sucesso = cache.lock().unwrap().registrar(resultado, agora_unix());
+    if sucesso {
+        redes.persistir();
     }
+}
+
+/// As 3 redes do canal, cada uma no seu cache/ritmo. Rede que
+/// falha ou bloqueia (ex.: Instagram pedindo login) mantem a
+/// ultima leitura com idade ou some sozinha; as outras seguem.
+fn buscar_canal_se_preciso(redes: &RedesCaches) {
+    buscar_rede_se_preciso(&redes.youtube, widgets::buscar_canal, redes);
+    buscar_rede_se_preciso(&redes.instagram, widgets::buscar_instagram, redes);
+    buscar_rede_se_preciso(&redes.tiktok, widgets::buscar_tiktok, redes);
 }
 
 /// Widgets da espera (1.9.0 item 7): agenda do agenda.json local
@@ -587,8 +629,8 @@ fn buscar_canal_se_preciso(cache: &Arc<Mutex<CanalCache>>) {
 fn get_espera_widgets(state: tauri::State<'_, AppState>) -> String {
     let config = state.config.lock().unwrap().clone();
     if config.espera_pagina_canal {
-        let cache = state.canal.clone();
-        std::thread::spawn(move || buscar_canal_se_preciso(&cache));
+        let redes = state.redes.clone();
+        std::thread::spawn(move || buscar_canal_se_preciso(&redes));
     }
     let agenda_texto = if config.espera_pagina_agenda {
         std::fs::read_to_string(exe_dir().join("agenda.json")).ok()
@@ -601,7 +643,7 @@ fn get_espera_widgets(state: tauri::State<'_, AppState>) -> String {
         .map(|texto| widgets::agenda_de_hoje(&widgets::parse_agenda(texto), &hoje_str()))
         .unwrap_or_default();
     let canal = if config.espera_pagina_canal {
-        state.canal.lock().unwrap().atual(agora_unix()).cloned()
+        Some(state.redes.atuais(agora_unix()))
     } else {
         None
     };
@@ -1767,6 +1809,10 @@ fn main() {
         });
     }
 
+    // canal.json: formato novo (3 redes) ou antigo (so YouTube).
+    let redes_salvas = std::fs::read_to_string(canal_path())
+        .map(|texto| widgets::parse_redes_salvo(&texto))
+        .unwrap_or_default();
     let state = AppState {
         pedidos: Mutex::new(tx),
         config: config_compartilhada,
@@ -1782,11 +1828,11 @@ fn main() {
         atividade,
         espera: Arc::new(Mutex::new(EstadoEspera::default())),
         alerta_status: Arc::new(Mutex::new(None)),
-        canal: Arc::new(Mutex::new(CanalCache::com_salvo(
-            std::fs::read_to_string(canal_path())
-                .ok()
-                .and_then(|texto| widgets::parse_canal_salvo(&texto)),
-        ))),
+        redes: RedesCaches {
+            youtube: Arc::new(Mutex::new(widgets::canal_cache(redes_salvas.youtube))),
+            instagram: Arc::new(Mutex::new(widgets::rede_cache(redes_salvas.instagram))),
+            tiktok: Arc::new(Mutex::new(widgets::rede_cache(redes_salvas.tiktok))),
+        },
         perfis: perfis_compartilhados,
         jogo_atual: jogo_atual_compartilhado,
         discos_saude: discos_saude_compartilhada,
@@ -1809,11 +1855,11 @@ fn main() {
     // si respeita 6 h (falha: 30 min) e so roda com a pagina
     // ligada na config. Sem martelar a pagina publica.
     {
-        let cache = state.canal.clone();
+        let redes = state.redes.clone();
         let config = state.config.clone();
         std::thread::spawn(move || loop {
             if config.lock().unwrap().espera_pagina_canal {
-                buscar_canal_se_preciso(&cache);
+                buscar_canal_se_preciso(&redes);
             }
             std::thread::sleep(std::time::Duration::from_secs(60));
         });

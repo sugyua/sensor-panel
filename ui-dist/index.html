@@ -575,6 +575,22 @@
     font-variant-numeric: tabular-nums; white-space: pre-line; }
   #descanso-widget-corpo small { display: block; font-size: .42em;
     color: var(--muted); font-weight: 600; margin-top: .3em; }
+  /* 2.1.0: pagina do canal com as 3 redes em colunas na
+     telinha 1280x400. Numero principal grande, extras e idade
+     embaixo; rede sem leitura nao entra (sem numero inventado). */
+  #descanso-widget-corpo .redes { display: flex; gap: 2.5vw;
+    justify-content: center; align-items: flex-start;
+    margin-top: .1em; }
+  #descanso-widget-corpo .rede { flex: 1 1 0; min-width: 0; }
+  #descanso-widget-corpo .rede-nome { font-size: clamp(.95rem, min(7vh, 3.4vw), 1.9rem);
+    color: var(--muted); font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; white-space: nowrap; }
+  #descanso-widget-corpo .rede-numero { font-size: clamp(1.8rem, min(17vh, 7.5vw), 4.6rem);
+    font-weight: 800; line-height: 1.1; white-space: nowrap; }
+  #descanso-widget-corpo .rede-extra { font-size: clamp(.9rem, min(6.5vh, 3vw), 1.7rem);
+    color: var(--muted); font-weight: 600; line-height: 1.3; }
+  #descanso.com-foto #descanso-widget-corpo .rede-nome,
+  #descanso.com-foto #descanso-widget-corpo .rede-extra { color: #dbe4f0; }
   #descanso-paginas { margin-top: .8rem; color: var(--muted);
     font-size: 1.1rem; letter-spacing: .5em; }
   #descanso-paginas b { color: var(--text); }
@@ -753,7 +769,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 2.0.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 2.1.0 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -853,7 +869,7 @@
       <input type="number" id="cfg-pagina-segundos" min="5" max="120" step="1"></label>
     <label>Espera: página da agenda do dia
       <input type="checkbox" id="cfg-pagina-agenda"></label>
-    <label>Espera: página do canal (views)
+    <label>Espera: página do canal (3 redes)
       <input type="checkbox" id="cfg-pagina-canal"></label>
     <label>Espera: página da música tocando
       <input type="checkbox" id="cfg-pagina-musica"></label>
@@ -864,8 +880,11 @@
       login novo; para usar, crie um agenda.json ao lado do painel
       com [{"hora":"14:00","titulo":"..."}] (data opcional
       "AAAA-MM-DD"; sem data vale todo dia) e ligue aqui. Canal:
-      views da página pública do Histórias da Madrugada, cache de
-      6 h com a idade rotulada. Música: título do player aberto
+      as 3 redes do Histórias da Madrugada (YouTube: views,
+      inscritos e vídeos; Instagram e TikTok: seguidores e o que
+      a página pública mostra), cache de 6 h por rede com a idade
+      rotulada. Rede que bloquear a leitura pública sem login
+      some da página — nada é inventado. Música: título do player aberto
       (Spotify/VLC/etc.), só quando está tocando. Também dá para
       ligar/desligar e mudar o tempo pelo celular pareado.</p>
     <div class="linha-acao">
@@ -934,7 +953,7 @@
       Pelo celular pareado também dá para baixar e importar.</p>
     <div class="secao">Atualização</div>
     <div class="linha-acao">
-      <span id="update-status">Versão atual 2.0.1.</span>
+      <span id="update-status">Versão atual 2.1.0.</span>
       <button id="btn-update-check">Verificar agora</button>
       <button class="primario" id="btn-update-apply" disabled>Atualizar</button>
     </div>
@@ -1423,16 +1442,49 @@ function textoPaginaWidget(pagina, widgets) {
       ? {titulo: "Agenda de hoje", corpo: linhas.join("\n")} : null;
   }
   if (pagina === "canal" && widgets.canal) {
+    // 2.1.0: YouTube, Instagram e TikTok lado a lado. Views so
+    // no YouTube (nas outras nao e publico): seguidores como
+    // numero principal, curtidas/posts/videos como extras,
+    // idade rotulada por rede. Rede sem leitura some sozinha.
     const c = widgets.canal;
-    const idade = c.idade_segundos != null && c.idade_segundos >= 3600
-      ? "atualizado há " + Math.round(c.idade_segundos / 3600) + " h"
+    const idade = r => r.idade_segundos != null && r.idade_segundos >= 3600
+      ? "atualizado há " + Math.round(r.idade_segundos / 3600) + " h"
       : "atualizado agora há pouco";
-    const extras = [];
-    if (c.inscritos != null) extras.push(num(c.inscritos) + " inscritos");
-    if (c.videos != null) extras.push(num(c.videos) + " vídeos");
-    extras.push(idade);
+    const coluna = (nome, numero, extras) =>
+      "<div class=\"rede\"><div class=\"rede-nome\">" + nome + "</div>" +
+      "<div class=\"rede-numero\">" + numero + "</div>" +
+      "<div class=\"rede-extra\">" + extras.join("<br>") + "</div></div>";
+    const colunas = [];
+    // Formato antigo (so YouTube, pre-2.1.0) continua legivel.
+    const yt = c.youtube || (c.views != null ? c : null);
+    if (yt) {
+      const extras = [];
+      if (yt.inscritos != null) extras.push(num(yt.inscritos) + " inscritos");
+      if (yt.videos != null) extras.push(num(yt.videos) + " vídeos");
+      extras.push(idade(yt));
+      colunas.push(coluna("YouTube", num(yt.views) + " views", extras));
+    }
+    if (c.instagram) {
+      const extras = [];
+      if (c.instagram.posts != null)
+        extras.push(num(c.instagram.posts) + " posts");
+      extras.push(idade(c.instagram));
+      colunas.push(coluna("Instagram",
+        num(c.instagram.seguidores) + " seguidores", extras));
+    }
+    if (c.tiktok) {
+      const extras = [];
+      if (c.tiktok.curtidas != null)
+        extras.push(num(c.tiktok.curtidas) + " curtidas");
+      if (c.tiktok.posts != null)
+        extras.push(num(c.tiktok.posts) + " vídeos");
+      extras.push(idade(c.tiktok));
+      colunas.push(coluna("TikTok",
+        num(c.tiktok.seguidores) + " seguidores", extras));
+    }
+    if (!colunas.length) return null;
     return {titulo: "Histórias da Madrugada",
-            corpo: num(c.views) + " views<small>" + extras.join(" · ") + "</small>"};
+            corpo: "<div class=\"redes\">" + colunas.join("") + "</div>"};
   }
   if (pagina === "musica" && widgets.musica) {
     const m = widgets.musica;
@@ -3130,7 +3182,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 2.0.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 2.1.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);

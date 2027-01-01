@@ -540,7 +540,7 @@ input[type=file]{color:#c3ccdd;font-size:14px;max-width:100%}
 <button id='btn-pagina-agenda' type='button'>Agenda</button>
 <button id='btn-pagina-canal' type='button'>Canal</button>
 <button id='btn-pagina-musica' type='button'>Música</button>
-</div><div class='status'>Relógio/clima é sempre a página principal. Agenda só aparece com agenda.json ao lado do painel; canal usa a página pública com idade; música só com player tocando.</div></div>
+</div><div class='status'>Relógio/clima é sempre a página principal. Agenda só aparece com agenda.json ao lado do painel; canal mostra as 3 redes (YouTube, Instagram, TikTok) das páginas públicas com idade; música só com player tocando.</div></div>
 
 <h2 id='personalizar'>Personalizar</h2>
 <div class='card'><div class='k'>Tema e cor de destaque</div><div class='ctl'>

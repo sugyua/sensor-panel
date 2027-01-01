@@ -16,6 +16,21 @@ Abre em **tela cheia sem moldura** nesse monitor, atualiza a cada
 Escrito em **Rust** (núcleo de sensores + interface Tauri), num exe
 único, sem PowerShell e sem instalador.
 
+## Novidades da 2.1.0 — as 3 redes na página do canal
+
+- A página do canal na tela de espera agora mostra as **3 redes
+  do Histórias da Madrugada lado a lado**: YouTube (views,
+  inscritos, vídeos), Instagram (seguidores e posts) e TikTok
+  (seguidores, curtidas, vídeos) — só números públicos reais,
+  das páginas públicas sem login, cache de 6 h por rede com a
+  idade rotulada. Views totais não são públicas no Instagram/
+  TikTok, então lá o número principal é seguidores, rotulado
+  pelo nome certo. Rede que bloquear a leitura pública sem
+  login (o Instagram hoje redireciona para a tela de login)
+  some da página sem inventar número; as outras continuam.
+- O `canal.json` antigo (só YouTube) continua sendo lido e
+  vira a leitura do YouTube no formato novo.
+
 ## Novidades da 2.0.1 — correções da QA completa
 
 - Cartão **Desempenho** na telinha: o título e a legenda de

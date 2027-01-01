@@ -31,8 +31,8 @@ ok(bin.includes("acordado_ate_unix") && bin.includes("acordar(agora_unix())"),
 ok(html.includes("e.acordado_ate_unix") && html.includes("_descansoSuprimidoAte"),
    "tela respeita o acordar do celular/atalho");
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(versao === "2.0.1", "VERSION 2.0.1");
-ok(html.includes("Sensor Panel 2.0.1"), "rodape mostra 2.0.1");
+ok(/^\d+\.\d+\.\d+$/.test(versao), "VERSION no formato x.y.z: " + versao);
+ok(html.includes("Sensor Panel " + versao), "rodape mostra a versao do VERSION");
 ok(ci.includes("node tests/lote-2.0.1.test.js"), "CI roda a suite 2.0.1");
 ok(release.includes("node tests/lote-2.0.1.test.js"), "Release roda a suite 2.0.1");
 ok(!ci.includes("upload-artifact") && !release.includes("upload-artifact"),
