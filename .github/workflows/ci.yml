@@ -65,3 +65,5 @@ jobs:
         run: node tests/lote-2.1.0.test.js
       - name: Teste lote 2.1.1 (temperatura do disco E)
         run: node tests/lote-2.1.1.test.js
+      - name: Teste lote 2.1.2 (pagina das 3 redes sem sobreposicao)
+        run: node tests/lote-2.1.2.test.js

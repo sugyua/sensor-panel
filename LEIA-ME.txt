@@ -1,5 +1,13 @@
-Sensor Panel 2.1.1 — Rust
+Sensor Panel 2.1.2 — Rust
 =========================
+
+NOVIDADES DA 2.1.2 — página das 3 redes sem sobreposição:
+  - Na página do canal da tela de espera, o texto estava grande
+    demais para a telinha 1280x400 e as colunas se sobrepunham.
+    Agora o número principal vai separado da unidade (menor), a
+    fonte acompanha a largura da coluna e cada coluna é contida.
+    Número principal exato até 99.999; acima disso abrevia
+    ("123 mil", "1,2 mi") para caber sem inventar precisão.
 
 NOVIDADES DA 2.1.1 — temperatura do disco E:
   - O SSD SATA do E: (WD Blue) não entrega temperatura sem admin,

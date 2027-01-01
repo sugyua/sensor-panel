@@ -141,7 +141,7 @@ ok(html.includes('id="cfg-silenciar-disco-e"') &&
    "opcao de silenciar nas Configuracoes, persistente");
 
 // Versao 1.3.0 na tela.
-ok(html.includes("Sensor Panel 2.1.1"),
+ok(html.includes("Sensor Panel 2.1.2"),
    "versao atual na tela");
 
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }

@@ -91,7 +91,7 @@ ok(!controleJson.includes("alerta_topico") && controleJson.includes("alerta_stat
 ok(bin.includes("celular_mudou") && bin.includes("derrubar o pareamento"),
    "save_config: servidor do celular so reinicia se algo dele mudou");
 
-ok(html.includes("Sensor Panel 2.1.1") &&
+ok(html.includes("Sensor Panel 2.1.2") &&
    !html.includes("Sensor Panel 1.8.0"), "versao atual na tela");
 ok(ci.includes("lote-1.8.0.test.js") && release.includes("lote-1.8.0.test.js"),
    "teste do lote no CI e no release");

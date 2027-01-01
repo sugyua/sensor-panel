@@ -21,8 +21,8 @@ function ok(cond, nome) {
   if (!cond) falhas++;
 }
 
-ok(versao === "2.1.1", "VERSION 2.1.1");
-ok(html.includes("Sensor Panel 2.1.1"), "rodape mostra 2.1.1");
+ok(versao === "2.1.2", "VERSION 2.1.2");
+ok(html.includes("Sensor Panel 2.1.2"), "rodape mostra 2.1.2");
 ok(collector.includes("temperatura_do_arquivo") &&
    collector.includes("temperaturas-discos.json"),
    "coletor tem fallback do arquivo de temperaturas");

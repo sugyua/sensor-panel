@@ -35,14 +35,14 @@ const w3 = {canal: {
 }};
 const pag = textoPaginaWidget("canal", w3);
 ok(pag.titulo === "Histórias da Madrugada", "canal: titulo do canal");
-ok(pag.corpo.includes("YouTube") && pag.corpo.includes("2.456 views") &&
+ok(pag.corpo.includes("YouTube") && pag.corpo.includes("2.456 <span class=\"rede-unidade\">views</span>") &&
    pag.corpo.includes("27 inscritos") && pag.corpo.includes("44 vídeos") &&
    pag.corpo.includes("atualizado há 3 h"),
    "youtube: views/inscritos/videos com idade");
-ok(pag.corpo.includes("Instagram") && pag.corpo.includes("1.234 seguidores") &&
-   pag.corpo.includes("78 posts") && !pag.corpo.includes("Instagram</div><div class=\"rede-numero\">1.234 views"),
+ok(pag.corpo.includes("Instagram") && pag.corpo.includes("1.234 <span class=\"rede-unidade\">seguidores</span>") &&
+   pag.corpo.includes("78 posts") && !pag.corpo.includes("1.234 <span class=\"rede-unidade\">views</span>"),
    "instagram: seguidores/posts, nunca chamado de views");
-ok(pag.corpo.includes("TikTok") && pag.corpo.includes("50 seguidores") &&
+ok(pag.corpo.includes("TikTok") && pag.corpo.includes("50 <span class=\"rede-unidade\">seguidores</span>") &&
    pag.corpo.includes("343 curtidas") && pag.corpo.includes("43 vídeos") &&
    pag.corpo.includes("atualizado há 2 h"),
    "tiktok: seguidores/curtidas/videos com idade");
@@ -67,7 +67,7 @@ ok(textoPaginaWidget("canal", {canal: null}) === null &&
 // Formato antigo (so YouTube) continua legivel.
 const pagAntiga = textoPaginaWidget("canal",
   {canal: {views: 2456, inscritos: 27, videos: 44, idade_segundos: 10800}});
-ok(pagAntiga.corpo.includes("2.456 views") &&
+ok(pagAntiga.corpo.includes("2.456 <span class=\"rede-unidade\">views</span>") &&
    (pagAntiga.corpo.match(/class="rede"/g) || []).length === 1,
    "formato antigo so-YouTube continua legivel");
 
@@ -93,8 +93,8 @@ ok(html.includes("#descanso-widget-corpo .redes") &&
    "CSS das colunas na telinha");
 
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(versao === "2.1.1", "VERSION 2.1.1");
-ok(html.includes("Sensor Panel 2.1.1"), "rodape mostra 2.1.1");
+ok(versao === "2.1.2", "VERSION 2.1.2");
+ok(html.includes("Sensor Panel 2.1.2"), "rodape mostra 2.1.2");
 ok(ci.includes("node tests/lote-2.1.0.test.js"), "CI roda a suite 2.1.0");
 ok(release.includes("node tests/lote-2.1.0.test.js"), "Release roda a suite 2.1.0");
 ok(!ci.includes("upload-artifact") && !release.includes("upload-artifact"),

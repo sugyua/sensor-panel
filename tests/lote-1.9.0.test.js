@@ -61,7 +61,7 @@ ok(JSON.stringify(paginasEspera(
    JSON.stringify(["relogio", "musica"]),
    "espera: pagina desligada na config nao entra");
 const pagCanal = textoPaginaWidget("canal", wCompleto);
-ok(pagCanal.corpo.includes("1.234.567 views") &&
+ok(pagCanal.corpo.includes("1,2 mi <span class=\"rede-unidade\">views</span>") &&
    pagCanal.corpo.includes("atualizado há 2 h"),
    "canal: views com idade rotulada: " + pagCanal.corpo);
 ok(textoPaginaWidget("musica", wCompleto).corpo.includes("Musica X") &&
@@ -143,7 +143,7 @@ ok(lib.includes("espera_pagina_agenda: false") &&
 
 // Versao e workflows.
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(versao === "2.1.1" && html.includes("Sensor Panel 2.1.1"),
+ok(versao === "2.1.2" && html.includes("Sensor Panel 2.1.2"),
    "versao atual no VERSION e na tela");
 ok(ci.includes("lote-1.9.0.test.js") && release.includes("lote-1.9.0.test.js"),
    "CI e release rodam o teste do lote 1.9.0");

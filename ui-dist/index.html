@@ -577,18 +577,30 @@
     color: var(--muted); font-weight: 600; margin-top: .3em; }
   /* 2.1.0: pagina do canal com as 3 redes em colunas na
      telinha 1280x400. Numero principal grande, extras e idade
-     embaixo; rede sem leitura nao entra (sem numero inventado). */
-  #descanso-widget-corpo .redes { display: flex; gap: 2.5vw;
+     embaixo; rede sem leitura nao entra (sem numero inventado).
+     2.1.2: a fonte era grande demais e as colunas se
+     sobrepunham ("19 seguidores" colidia com "50 seguidores").
+     Agora o numero vai separado da unidade (unidade menor),
+     a fonte acompanha a largura da coluna e cada coluna e
+     contida (overflow escondido): nada vaza para a vizinha
+     nem corta na borda, mesmo com numeros grandes. */
+  #descanso-widget-corpo .redes { display: flex; gap: 2vw;
     justify-content: center; align-items: flex-start;
-    margin-top: .1em; }
-  #descanso-widget-corpo .rede { flex: 1 1 0; min-width: 0; }
-  #descanso-widget-corpo .rede-nome { font-size: clamp(.95rem, min(7vh, 3.4vw), 1.9rem);
+    width: 94vw; margin-top: .1em; }
+  #descanso-widget-corpo .rede { flex: 1 1 0; min-width: 0;
+    overflow: hidden; }
+  #descanso-widget-corpo .rede-nome { font-size: clamp(.85rem, min(6vh, 2.6vw), 1.6rem);
     color: var(--muted); font-weight: 700; letter-spacing: .08em;
-    text-transform: uppercase; white-space: nowrap; }
-  #descanso-widget-corpo .rede-numero { font-size: clamp(1.8rem, min(17vh, 7.5vw), 4.6rem);
-    font-weight: 800; line-height: 1.1; white-space: nowrap; }
-  #descanso-widget-corpo .rede-extra { font-size: clamp(.9rem, min(6.5vh, 3vw), 1.7rem);
-    color: var(--muted); font-weight: 600; line-height: 1.3; }
+    text-transform: uppercase; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  #descanso-widget-corpo .rede-numero { font-size: clamp(1.6rem, min(14vh, 4.4vw), 3.6rem);
+    font-weight: 800; line-height: 1.15; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  #descanso-widget-corpo .rede-unidade { font-size: .48em;
+    font-weight: 700; color: var(--muted); }
+  #descanso-widget-corpo .rede-extra { font-size: clamp(.8rem, min(5.5vh, 2.4vw), 1.4rem);
+    color: var(--muted); font-weight: 600; line-height: 1.35;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #descanso.com-foto #descanso-widget-corpo .rede-nome,
   #descanso.com-foto #descanso-widget-corpo .rede-extra { color: #dbe4f0; }
   #descanso-paginas { margin-top: .8rem; color: var(--muted);
@@ -769,7 +781,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 2.1.1 · Rust</span>
+  <span id="foot-left">Sensor Panel 2.1.2 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -1450,9 +1462,21 @@ function textoPaginaWidget(pagina, widgets) {
     const idade = r => r.idade_segundos != null && r.idade_segundos >= 3600
       ? "atualizado há " + Math.round(r.idade_segundos / 3600) + " h"
       : "atualizado agora há pouco";
-    const coluna = (nome, numero, extras) =>
+    // Numero principal: exato ate 99.999; acima disso abrevia
+    // ("123 mil", "1,2 mi") para caber na coluna sem inventar
+    // precisao que a abreviacao nao tem.
+    const principal = v => {
+      if (v == null) return "--";
+      if (v >= 1000000)
+        return (v / 1000000).toLocaleString("pt-BR",
+          {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " mi";
+      if (v >= 100000) return Math.round(v / 1000) + " mil";
+      return num(v);
+    };
+    const coluna = (nome, valor, unidade, extras) =>
       "<div class=\"rede\"><div class=\"rede-nome\">" + nome + "</div>" +
-      "<div class=\"rede-numero\">" + numero + "</div>" +
+      "<div class=\"rede-numero\">" + principal(valor) +
+      " <span class=\"rede-unidade\">" + unidade + "</span></div>" +
       "<div class=\"rede-extra\">" + extras.join("<br>") + "</div></div>";
     const colunas = [];
     // Formato antigo (so YouTube, pre-2.1.0) continua legivel.
@@ -1462,7 +1486,7 @@ function textoPaginaWidget(pagina, widgets) {
       if (yt.inscritos != null) extras.push(num(yt.inscritos) + " inscritos");
       if (yt.videos != null) extras.push(num(yt.videos) + " vídeos");
       extras.push(idade(yt));
-      colunas.push(coluna("YouTube", num(yt.views) + " views", extras));
+      colunas.push(coluna("YouTube", yt.views, "views", extras));
     }
     if (c.instagram) {
       const extras = [];
@@ -1470,7 +1494,7 @@ function textoPaginaWidget(pagina, widgets) {
         extras.push(num(c.instagram.posts) + " posts");
       extras.push(idade(c.instagram));
       colunas.push(coluna("Instagram",
-        num(c.instagram.seguidores) + " seguidores", extras));
+        c.instagram.seguidores, "seguidores", extras));
     }
     if (c.tiktok) {
       const extras = [];
@@ -1480,7 +1504,7 @@ function textoPaginaWidget(pagina, widgets) {
         extras.push(num(c.tiktok.posts) + " vídeos");
       extras.push(idade(c.tiktok));
       colunas.push(coluna("TikTok",
-        num(c.tiktok.seguidores) + " seguidores", extras));
+        c.tiktok.seguidores, "seguidores", extras));
     }
     if (!colunas.length) return null;
     return {titulo: "Histórias da Madrugada",
@@ -3182,7 +3206,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 2.1.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 2.1.2 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);
