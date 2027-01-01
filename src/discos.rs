@@ -273,6 +273,50 @@ pub fn saude_json(saude_discos: &[SaudeDisco], aviso_dias: u32) -> String {
     )
 }
 
+/// Temperaturas gravadas pela tarefa agendada elevada
+/// (`temperaturas-discos.json` ao lado do exe, 2.1.1): disco SATA
+/// como o E: (WD Blue) nao responde ao descritor de temperatura
+/// nem ao SMART sem admin, e o painel roda sem elevacao. A tarefa
+/// (helper `temperaturas-discos.cmd`, /rl highest, sem UAC por
+/// execucao) le o contador de confiabilidade do Windows e grava
+/// `{"gerado_em":<unix>,"discos":{"<PhysicalDriveN>":<celsius>}}`.
+/// Devolve pares (numero do disco fisico, celsius plausivel).
+pub fn parse_temperaturas(text: &str) -> Vec<(u32, f64)> {
+    let Some(inicio) = text.find("\"discos\"") else {
+        return Vec::new();
+    };
+    let resto = &text[inicio..];
+    let mut pares = Vec::new();
+    let bytes = resto.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            // Chave numerica entre aspas seguida de ':' e do valor.
+            let fim_chave = resto[i + 1..].find('"').map(|p| i + 1 + p);
+            if let Some(fim) = fim_chave {
+                if let Ok(n) = resto[i + 1..fim].parse::<u32>() {
+                    let depois = resto[fim + 1..].trim_start();
+                    if let Some(valor) = depois.strip_prefix(':') {
+                        let valor = valor.trim_start();
+                        let fim_valor = valor
+                            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                            .unwrap_or(valor.len());
+                        if let Ok(t) = valor[..fim_valor].parse::<f64>() {
+                            if (1.0..=100.0).contains(&t) {
+                                pares.push((n, t));
+                            }
+                        }
+                    }
+                }
+                i = fim + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    pares
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +376,19 @@ mod tests {
         let alertas = alertas_tendencia(&saude, 5);
         assert!(alertas[0].0.mensagem.is_empty());
         assert!(alertas[0].1); // 10 > 5*1.25: normalizou
+    }
+
+    #[test]
+    fn temperaturas_do_arquivo_da_tarefa() {
+        let json = "{\"gerado_em\":1735689600,\"discos\":{\"0\":44,\"1\":33,\"3\":40}}";
+        assert_eq!(
+            parse_temperaturas(json),
+            vec![(0, 44.0), (1, 33.0), (3, 40.0)]
+        );
+        // Valor implausivel e lixo nao viram leitura.
+        assert_eq!(parse_temperaturas("{\"discos\":{\"0\":0,\"2\":999}}"), vec![]);
+        assert_eq!(parse_temperaturas("sem json"), vec![]);
+        assert_eq!(parse_temperaturas(""), vec![]);
     }
 
     #[test]

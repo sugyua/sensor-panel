@@ -1,5 +1,18 @@
-Sensor Panel 2.1.0 — Rust
+Sensor Panel 2.1.1 — Rust
 =========================
+
+NOVIDADES DA 2.1.1 — temperatura do disco E:
+  - O SSD SATA do E: (WD Blue) não entrega temperatura sem admin,
+    e o painel roda sem elevação. Agora uma tarefa agendada
+    elevada ("SensorPanelTemperaturas", a cada minuto, sem UAC por
+    execução) grava temperaturas-discos.json ao lado do exe com o
+    helper temperaturas-discos.cmd, e o painel lê esse arquivo
+    quando o IOCTL não responde. Arquivo com mais de 5 minutos é
+    ignorado (volta o "--", nunca número velho disfarçado).
+  - Criar a tarefa uma vez, como administrador (caminho da pasta
+    do painel): schtasks /create /tn SensorPanelTemperaturas /tr
+    "C:\Users\Sugya\sensor-panel-rust\temperaturas-discos.cmd"
+    /sc minute /mo 1 /rl highest /f
 
 Painel de sensores para telinha (ex.: 1280x400), em exe único, sem
 PowerShell. Quatro colunas: GPU, CPU, Memória e Desempenho, atualizando

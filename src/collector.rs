@@ -14,6 +14,28 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, System};
 
+/// Temperatura gravada pela tarefa agendada elevada (2.1.1), se o
+/// arquivo ao lado do exe estiver fresco (<= 5 min; a tarefa roda
+/// a cada minuto). Arquivo velho/ausente = None, nunca numero
+/// inventado nem leitura antiga disfarcada de atual.
+fn temperatura_do_arquivo(n: u32) -> Option<f64> {
+    let exe = std::env::current_exe().ok()?;
+    let caminho = exe.parent()?.join("temperaturas-discos.json");
+    let idade = std::fs::metadata(&caminho)
+        .and_then(|m| m.modified())
+        .ok()?
+        .elapsed()
+        .ok()?;
+    if idade > Duration::from_secs(300) {
+        return None;
+    }
+    let texto = std::fs::read_to_string(&caminho).ok()?;
+    crate::discos::parse_temperaturas(&texto)
+        .into_iter()
+        .find(|(numero, _)| *numero == n)
+        .map(|(_, t)| t)
+}
+
 fn timing(label: &str, start: Instant) {
     if std::env::var_os("SENSOR_CORE_TIMING").is_some() {
         eprintln!("timing {label}: {} ms", start.elapsed().as_millis());
@@ -369,8 +391,22 @@ impl Collector {
         let v = match win::disk_temperature_c(n) {
             Ok(t) => Some(t),
             Err(e) => {
-                win::debug(&format!("PhysicalDrive{n} temperatura: {e}"));
-                None
+                // 2.1.1: disco SATA sem descritor (E: WD Blue) so
+                // entrega temperatura com admin; a tarefa agendada
+                // elevada grava temperaturas-discos.json ao lado do
+                // exe e o painel (sem elevacao) le o arquivo fresco.
+                match temperatura_do_arquivo(n) {
+                    Some(t) => {
+                        win::debug(&format!(
+                            "PhysicalDrive{n} temperatura {t} via temperaturas-discos.json"
+                        ));
+                        Some(t)
+                    }
+                    None => {
+                        win::debug(&format!("PhysicalDrive{n} temperatura: {e}"));
+                        None
+                    }
+                }
             }
         };
         self.disk_temp_cache.insert(n, (Instant::now(), v));
