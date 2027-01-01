@@ -769,7 +769,7 @@
 </div>
 <div id="escurecimento"></div>
 <footer id="rodape">
-  <span id="foot-left">Sensor Panel 2.1.0 · Rust</span>
+  <span id="foot-left">Sensor Panel 2.1.1 · Rust</span>
   <button id="btn-update-main" type="button"></button>
   <span id="update-erro"></span>
   <span class="warn" id="foot-note"></span>
@@ -3182,7 +3182,7 @@ function render(s) {
     (s.notes || []).filter(x => !x.startsWith("cpu_") && !x.startsWith("fps:") && !x.startsWith("ping_ms")),
     !!cfg.silenciar_aviso_temp_disco_e);
   $("foot-note").textContent = notes.length ? notes[0] : "";
-  $("foot-left").textContent = "Sensor Panel 2.1.0 · Rust · " + new Date().toLocaleTimeString("pt-BR");
+  $("foot-left").textContent = "Sensor Panel 2.1.1 · Rust · " + new Date().toLocaleTimeString("pt-BR");
   avaliarModoJogo(s);
   avaliarTaxaAdaptativa(s);
   avaliarResumo(s, document.body.classList.contains("modo-jogo") && !mjPrevia);

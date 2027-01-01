@@ -154,7 +154,7 @@ ok(climaVelho.startsWith("Penha Circular · 29°C · céu limpo") &&
    "clima velho rotulado com idade: " + climaVelho);
 
 // Versao 1.4.0 na tela e padroes documentados na config.
-ok(html.includes("Sensor Panel 2.1.0"),
+ok(html.includes("Sensor Panel 2.1.1"),
    "versao atual na tela");
 // 1.6.2: relogio do descanso gigante com segundos.
 ok(html.includes('id="descanso-segundos"') &&

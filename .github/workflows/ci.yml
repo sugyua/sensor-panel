@@ -63,3 +63,5 @@ jobs:
         run: node tests/lote-2.0.1.test.js
       - name: Teste lote 2.1.0 (3 redes na pagina do canal)
         run: node tests/lote-2.1.0.test.js
+      - name: Teste lote 2.1.1 (temperatura do disco E)
+        run: node tests/lote-2.1.1.test.js

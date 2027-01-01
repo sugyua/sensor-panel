@@ -143,7 +143,7 @@ ok(lib.includes("espera_pagina_agenda: false") &&
 
 // Versao e workflows.
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(versao === "2.1.0" && html.includes("Sensor Panel 2.1.0"),
+ok(versao === "2.1.1" && html.includes("Sensor Panel 2.1.1"),
    "versao atual no VERSION e na tela");
 ok(ci.includes("lote-1.9.0.test.js") && release.includes("lote-1.9.0.test.js"),
    "CI e release rodam o teste do lote 1.9.0");

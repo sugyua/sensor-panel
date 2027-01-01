@@ -93,8 +93,8 @@ ok(html.includes("#descanso-widget-corpo .redes") &&
    "CSS das colunas na telinha");
 
 const versao = fs.readFileSync(path.join(raiz, "VERSION"), "utf8").trim();
-ok(versao === "2.1.0", "VERSION 2.1.0");
-ok(html.includes("Sensor Panel 2.1.0"), "rodape mostra 2.1.0");
+ok(versao === "2.1.1", "VERSION 2.1.1");
+ok(html.includes("Sensor Panel 2.1.1"), "rodape mostra 2.1.1");
 ok(ci.includes("node tests/lote-2.1.0.test.js"), "CI roda a suite 2.1.0");
 ok(release.includes("node tests/lote-2.1.0.test.js"), "Release roda a suite 2.1.0");
 ok(!ci.includes("upload-artifact") && !release.includes("upload-artifact"),
