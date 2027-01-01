@@ -55,7 +55,7 @@ ok(pagG.corpo.includes("99.999 <span class=\"rede-unidade\">seguidores</span>"),
    "99.999 continua exato");
 
 // CSS: coluna contida e fonte pela largura da coluna.
-ok(html.includes("#descanso-widget-corpo .rede { flex: 1 1 0; min-width: 0;\n    overflow: hidden; }"),
+ok(/#descanso-widget-corpo \.rede \{ flex: 1 1 0; min-width: 0;\s+overflow: hidden; \}/.test(html),
    "coluna contida (overflow escondido)");
 ok(html.includes("min(14vh, 4.4vw)") && html.includes(".rede-unidade"),
    "fonte do numero acompanha a coluna, unidade menor");
